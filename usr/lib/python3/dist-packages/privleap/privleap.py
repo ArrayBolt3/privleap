@@ -1402,8 +1402,7 @@ class PrivleapCommon:
                                 )
                             except PrivleapTargetIdentMissingError:
                                 ## Target user/group does not exist on this
-                                ## system (already logged); skip registering the
-                                ## un-runnable action rather than failing parse.
+                                ## system, skip registering action.
                                 pass
                             ## We don't need to nullify current_action_name since
                             ## we set its value below.
@@ -1636,9 +1635,8 @@ class PrivleapCommon:
                     )
                 )
             except PrivleapTargetIdentMissingError:
-                ## Target user/group does not exist on this system (already
-                ## logged); skip registering the un-runnable action rather than
-                ## failing parse.
+                ## Target user/group does not exist on this system, skip
+                ## registering action.
                 pass
 
         return (

@@ -3690,12 +3690,10 @@ def privleapd_invalid_ascii_test(test_data: str) -> bool:
     assert comm_session.backend_socket is not None
     comm_session.backend_socket.send(PlTestData.invalid_ascii_list[idx])
     try:
-        ## This line will usually error out, we include it only so that we can
-        ## wait for the server to fully process the invalid data we've sent it.
         _ = comm_session.get_msg()
     except Exception:
-        ## Expected: the invalid data makes the server drop the connection, so
-        ## this read usually fails; we only needed to wait for it to process.
+        ## This call will usually error out, we include it only so that we can
+        ## wait for the server to fully process the invalid data we've sent it.
         pass
     comm_session.close_session()
     if compare_privleapd_stderr(
@@ -3877,7 +3875,7 @@ def privleapd_multithreading_test_monitor() -> None:
         try:
             linebuf += PlTestGlobal.privleapd_proc.stderr.read()
         except Exception:
-            ## Non-blocking stderr read may have nothing ready; retry next loop.
+            ## Probably nothing to read from stderr yet.
             pass
         time.sleep(0.1)
 
