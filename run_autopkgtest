@@ -163,14 +163,13 @@ run_autopkgtest() {
     }
   fi
 
+  if [ "${delete_old_tarball}" = 'true' ]; then
+    safe-rm -f -- "${autopkgtest_tarball_path}"
+  fi
+
   clean_test_artifacts
   if [ "${stop_after_clean}" = 'true' ]; then
     exit 0
-  fi
-
-  ## After the dependency checks, so safe-rm is guaranteed present.
-  if [ "${delete_old_tarball}" = 'true' ]; then
-    safe-rm -f -- "${autopkgtest_tarball_path}"
   fi
 
   if ! [ -f "${autopkgtest_tarball_path}" ]; then
@@ -187,8 +186,10 @@ run_autopkgtest() {
     exit 1
   }
   cd ..
-  autopkgtest -l "${test_log_file}" --output-dir="${test_artifacts_dir}" \
-    --apt-upgrade -B privleap*.deb "${privleap_project_dir}" -- unshare
+  TMPDIR=/tmp TMP=/tmp autopkgtest -l "${test_log_file}" \
+    --output-dir="${test_artifacts_dir}" --apt-upgrade -B privleap*.deb \
+    "${privleap_project_dir}" -- unshare \
+    --tarball "${autopkgtest_tarball_path}"
   echo "Test complete. Results are stored in ${privleap_project_dir}/privleap-test-log.txt."
 }
 
