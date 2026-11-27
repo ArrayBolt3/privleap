@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -su
+#!/usr/bin/python3 -Bsu
 
 ## Copyright (C) 2025 - 2026 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
@@ -1401,6 +1401,8 @@ class PrivleapCommon:
                                     )
                                 )
                             except PrivleapTargetIdentMissingError:
+                                ## Target user/group does not exist on this
+                                ## system, skip registering action.
                                 pass
                             ## We don't need to nullify current_action_name since
                             ## we set its value below.
@@ -1633,6 +1635,8 @@ class PrivleapCommon:
                     )
                 )
             except PrivleapTargetIdentMissingError:
+                ## Target user/group does not exist on this system, skip
+                ## registering action.
                 pass
 
         return (

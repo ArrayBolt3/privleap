@@ -20,5 +20,8 @@ ExecReload=/usr/bin/leapctl --reload
 WatchdogSec=10s
 Restart=always
 
+## No W^X hardening by design. privleapd must execute arbitrary applications
+## with elevated permissions, even if those applications require W+X.
+
 [Install]
 WantedBy=multi-user.target

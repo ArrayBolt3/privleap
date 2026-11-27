@@ -79,6 +79,7 @@ def proc_try_readline(
         try:
             PlTestGlobal.linebuf += target_stream.read()
         except Exception:
+            ## Probably nothing to read from stderr yet.
             pass
         if "\n" in PlTestGlobal.linebuf:
             break
@@ -178,14 +179,16 @@ def erase_old_privleap_config() -> None:
     ## This dir should always exist. If we can't remove it, that's an error.
     shutil.rmtree(PlTestGlobal.privleap_conf_dir)
 
-    ## These dirs probably won't exist yet though.
+    ## These dirs probably won't exist yet.
     try:
         shutil.rmtree(PlTestGlobal.privleap_deploy_local_conf_dir)
     except FileNotFoundError:
+        ## Doesn't exist, expected.
         pass
     try:
         shutil.rmtree(PlTestGlobal.privleap_system_local_conf_dir)
     except FileNotFoundError:
+        ## Doesn't exist, expected.
         pass
 
     PlTestGlobal.privleap_conf_dir.mkdir(parents=True, exist_ok=False)
@@ -601,11 +604,11 @@ Command=echo abc=def
 AuthorizedUsers=privleaptestone
 
 [action:test-act-rootdata]
-Command=pwd; id; env
+Command=pwd; id; env | sort
 AuthorizedUsers=privleaptestone
 
 [action:test-act-userdata]
-Command=pwd; id; env
+Command=pwd; id; env | sort
 AuthorizedUsers=privleaptestone
 TargetUser=privleaptestone
 
@@ -827,19 +830,28 @@ User=privleaptestthree
         + b"                communication socket for.\n"
     )
     leaprun_help: bytes = (
-        b"leaprun [-c|--check] <action_name1> [<action_name2> ...]\n"
+        b"leaprun [-c|--check] [--user-override=USER "
+        + b"[--user-override-fakeroot-only]] \\\n"
+        + b"    [--] <action_name1> [<action_name2> ...]\n"
         + b"\n"
-        + b"     -c, --check : Check if the current user is authorized to "
-        + b"run an action.\n"
-        + b"    action_name1 : The name of the action leaprun should handle. "
+        + b"    -c, --check: Check if the current user is authorized to run "
+        + b"an action.\n"
+        + b"    --user-override=USER: Explicitly choose the user leaprun will "
+        + b"attempt to\n"
+        + b"        act as.\n"
+        + b"    --user-override-fakeroot-only: Causes a --user-override "
+        + b"argument to be\n"
+        + b"        ignored unless the FAKEROOTKEY environment variable is "
+        + b"set.\n"
+        + b"    --: End of options.\n"
+        + b"    action_name1: The name of the action leaprun should handle. "
         + b"leaprun will\n"
-        + b"                   send a signal to trigger the named action (or "
-        + b"will ask\n"
-        + b"                   privleapd to check if the user can trigger "
-        + b"the action).\n"
-        + b"                   If using -c or --check, up to 63 action names "
-        + b"can be passed\n"
-        + b"                   to check them all at once.\n"
+        + b"        send a signal to trigger the named action (or will ask "
+        + b"privleapd to\n"
+        + b"        check if the user can trigger the action). If using -c or "
+        + b"--check, up\n"
+        + b"        to 63 action names can be passed to check them all at "
+        + b"once.\n"
     )
     privleapd_run_request_failed: bytes = (
         b"ERROR: Could not request privleapd to run action 'test-act-free'!\n"
@@ -952,6 +964,10 @@ User=privleaptestthree
         b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
         + b"action 'test-act-invalid'.\n"
     )
+    user_override_fakeroot_only_invalid = (
+        b"ERROR: '--user-override-fakeroot-only' is not legal without "
+        + b"'--user-override=USER'!\n"
+    )
     test_act_target_user: bytes = (
         b"uid=1002(privleaptestone) gid=1002(privleaptestone) groups=1002("
         + b"privleaptestone)\n"
@@ -966,40 +982,40 @@ User=privleaptestthree
     test_act_rootdata: bytes = (
         b"/root\n"
         b"uid=0(root) gid=0(root) groups=0(root)\n"
-        b"SHELL=/usr/bin/bash\n"
+        b"ADT_NORMAL_USER=unshare\n"
         b"AUTOPKGTEST_NORMAL_USER=unshare\n"
-        b"PWD=/root\n"
-        b"LOGNAME=root\n"
+        b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/root\n"
         b"LANG=C.UTF-8\n"
-        b"USER=root\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"SHLVL=1\n"
         b"LC_ALL=C\n"
-        b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        b"LOGNAME=root\n"
         b"MAIL=/var/mail/root\n"
-        b"DEBIAN_FRONTEND=noninteractive\n"
         b"OLDPWD=/\n"
+        b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PWD=/root\n"
+        b"SHELL=/usr/bin/bash\n"
+        b"USER=root\n"
         b"_=/usr/bin/env\n"
     )
     test_act_userdata: bytes = (
         b"/home/privleaptestone\n"
         b"uid=1002(privleaptestone) gid=1002(privleaptestone) "
         b"groups=1002(privleaptestone)\n"
-        b"SHELL=/usr/bin/bash\n"
+        b"ADT_NORMAL_USER=unshare\n"
         b"AUTOPKGTEST_NORMAL_USER=unshare\n"
-        b"PWD=/home/privleaptestone\n"
-        b"LOGNAME=privleaptestone\n"
+        b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/home/privleaptestone\n"
         b"LANG=C.UTF-8\n"
-        b"USER=privleaptestone\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"SHLVL=1\n"
         b"LC_ALL=C\n"
-        b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        b"LOGNAME=privleaptestone\n"
         b"MAIL=/var/mail/root\n"
-        b"DEBIAN_FRONTEND=noninteractive\n"
         b"OLDPWD=/\n"
+        b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PWD=/home/privleaptestone\n"
+        b"SHELL=/usr/bin/bash\n"
+        b"USER=privleaptestone\n"
         b"_=/usr/bin/env\n"
     )
     privleapd_help: bytes = (
