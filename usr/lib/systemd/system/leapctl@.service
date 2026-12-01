@@ -12,9 +12,7 @@ RemainAfterExit=true
 ExecStart=/usr/bin/leapctl --create %i
 ExecStop=/usr/bin/leapctl --destroy %i
 Restart=on-failure
-## exit 2 = account not permitted a comm socket (by design, not a failure);
-## treat as success so a disallowed user@ account leaves no failed unit.
-SuccessExitStatus=2
+RestartPreventExitStatus=2
 RestartSec=20
 
 [Install]
