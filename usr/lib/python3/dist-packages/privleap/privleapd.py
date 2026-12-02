@@ -224,6 +224,35 @@ def uid_matches_name_list(user_uid: int, name_list: list[str]) -> bool:
     return False
 
 
+def resolved_user_in_name_list(
+    user_info: pwd.struct_passwd, name_list: list[str]
+) -> bool:
+    """
+    Returns True if the already-resolved user (known canonical name and uid) is
+    named by any entry in name_list. Entries are matched WITHOUT a fresh NSS
+    lookup -- a numeric entry against the uid, a name entry against the
+    canonical name, classified exactly as normalize_user_id would -- so this
+    cannot fail open on a transient resolution failure. A fresh resolution
+    additionally catches a non-canonical alias. Use for a DENY check, where a
+    resolution failure must never silently drop the match.
+
+    May be called by any thread.
+    """
+
+    for entry in name_list:
+        if PrivleapCommon.validate_id(
+            entry, PrivleapValidateType.USER_GROUP_NAME
+        ):
+            if entry == user_info.pw_name:
+                return True
+        elif PrivleapCommon.validate_id(
+            entry, PrivleapValidateType.USER_GROUP_UID
+        ):
+            if int(entry) == user_info.pw_uid:
+                return True
+    return uid_matches_name_list(user_info.pw_uid, name_list)
+
+
 def is_user_allowed(user_uid: int) -> bool:
     """
     Returns True if user_uid is a persistent user, is the current resolution of
@@ -356,16 +385,13 @@ def handle_control_create_msg(
         send_msg_safe(control_session, PrivleapControlServerControlErrorMsg())
         return
 
-    ## A deny control must not fail open if a listed name transiently fails to
-    ## resolve (NSS hiccup): match the resolved target's canonical NAME directly
-    ## (resolution-independent), with fresh uid resolution additionally covering
-    ## a listed alias of the target's uid.
-    disallowed_names: list[str] = (
-        PrivleapdGlobal.expected_disallowed_user_name_list
-    )
-    if (
-        user_id_struct.pw_name in disallowed_names
-        or uid_matches_name_list(user_id_struct.pw_uid, disallowed_names)
+    ## A deny control must not fail open if a listed entry transiently fails to
+    ## resolve (NSS hiccup): resolved_user_in_name_list matches a numeric entry
+    ## against the uid and a name entry against the canonical name without a
+    ## fresh lookup, so neither a numeric nor a canonical-name deny entry can be
+    ## silently dropped.
+    if resolved_user_in_name_list(
+        user_id_struct, PrivleapdGlobal.expected_disallowed_user_name_list
     ):
         logging.info(
             "Expected disallowed account '%s' requested a comm socket, "
