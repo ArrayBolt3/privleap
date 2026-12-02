@@ -229,32 +229,47 @@ def resolved_user_in_name_list(
 ) -> bool:
     """
     Returns True if the already-resolved user (known canonical name and uid) is
-    named by any entry in name_list. Entries are matched WITHOUT a fresh NSS
-    lookup -- a plain-string compare of each entry against the canonical name,
-    and a numeric entry against the uid -- so this cannot fail open on a
-    transient resolution failure. A fresh resolution additionally catches a
-    non-canonical alias. Use for a DENY check, where a resolution failure must
-    never silently drop the match.
+    named by any entry in name_list. An entry is classified exactly as
+    normalize_user_id would -- a numeric string is a UID, anything else a name:
+
+    * a NUMERIC entry matches ONLY the uid (never an account whose name happens
+      to be that same number);
+    * a NAME entry matches the canonical name by a plain-string compare (NO fresh
+      NSS lookup, and NOT gated on the USER_GROUP_NAME regex, so a valid name
+      outside it -- uppercase, dotted, a trailing-'$' Samba machine account -- is
+      never dropped), OR, via a fresh getpwnam that ALSO bypasses that regex gate,
+      a listed non-canonical alias of the uid.
+
+    The canonical-name and numeric-uid matches need no resolution, so they cannot
+    fail open on a transient NSS outage; an alias-only entry inherently needs a
+    lookup, so list the uid or the canonical name where that matters. Use for a
+    DENY check, where a resolution failure must never silently drop the match.
 
     May be called by any thread.
     """
 
     for entry in name_list:
-        ## Resolution-independent canonical-NAME match: compare directly to the
-        ## resolved name for EVERY entry. This must NOT be gated on the
-        ## USER_GROUP_NAME regex -- a valid NSS name outside it (uppercase,
-        ## dotted, a trailing-'$' Samba machine account) would then be silently
-        ## dropped and the DENY would fail open.
-        if entry == user_info.pw_name:
-            return True
-        ## Resolution-independent NUMERIC match: a numeric entry against the uid,
-        ## so a numeric deny entry still matches during a transient NSS outage.
         if PrivleapCommon.validate_id(
             entry, PrivleapValidateType.USER_GROUP_UID
         ):
+            ## Numeric entry: a UID. Match the uid only -- a numeric deny entry
+            ## must NOT also match an account whose pw_name is literally that
+            ## number (normalize_user_id treats all-numeric strictly as a UID).
             if int(entry) == user_info.pw_uid:
                 return True
-    return uid_matches_name_list(user_info.pw_uid, name_list)
+            continue
+        ## Name entry. (a) resolution-independent canonical-name compare.
+        if entry == user_info.pw_name:
+            return True
+        ## (b) fresh resolution to catch a listed alias of the uid, incl. a name
+        ## outside USER_GROUP_NAME (case-folding NSS): getpwnam DIRECTLY, not via
+        ## normalize_user_id whose regex gate would drop such a name -> fail open.
+        try:
+            if pwd.getpwnam(entry).pw_uid == user_info.pw_uid:
+                return True
+        except (KeyError, OSError):
+            continue
+    return False
 
 
 def is_user_allowed(user_uid: int) -> bool:
