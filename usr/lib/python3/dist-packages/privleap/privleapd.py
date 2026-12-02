@@ -356,8 +356,16 @@ def handle_control_create_msg(
         send_msg_safe(control_session, PrivleapControlServerControlErrorMsg())
         return
 
-    if uid_matches_name_list(
-        user_id_struct.pw_uid, PrivleapdGlobal.expected_disallowed_user_name_list
+    ## A deny control must not fail open if a listed name transiently fails to
+    ## resolve (NSS hiccup): match the resolved target's canonical NAME directly
+    ## (resolution-independent), with fresh uid resolution additionally covering
+    ## a listed alias of the target's uid.
+    disallowed_names: list[str] = (
+        PrivleapdGlobal.expected_disallowed_user_name_list
+    )
+    if (
+        user_id_struct.pw_name in disallowed_names
+        or uid_matches_name_list(user_id_struct.pw_uid, disallowed_names)
     ):
         logging.info(
             "Expected disallowed account '%s' requested a comm socket, "
@@ -1726,6 +1734,28 @@ def prep_sock_notify_pipe() -> None:
     )
 
 
+def process_destroy_comm_sock_request(user_uid: int) -> None:
+    """
+    Act on a comm thread's queued request to destroy a comm socket.
+
+    The comm thread enqueues this when is_user_allowed() read False
+    mid-session. That read is unsynchronized against a concurrent RELOAD's
+    separate allow-list assignments, so it can be a transient torn-read
+    false-negative for a user who stays allowed across the reload. This runs on
+    the control thread, which also applies the RELOAD, so by the time the
+    request is processed the configuration is fully applied and consistent:
+    re-check here, turning a torn read into a no-op (the session was already
+    closed; the socket survives and the user reconnects) so that only a
+    genuinely no-longer-allowed user loses the socket.
+
+    May only be called by the control thread.
+    """
+
+    if is_user_allowed(user_uid):
+        return
+    _, _ = destroy_comm_socket(user_uid)
+
+
 def control_handler_loop() -> NoReturn:
     """
     Control connection handler thread. This waits for new control requests
@@ -1754,7 +1784,9 @@ def control_handler_loop() -> NoReturn:
                 case "destroy_comm_sock":
                     assert "user_uid" in control_request
                     assert isinstance(control_request["user_uid"], int)
-                    _, _ = destroy_comm_socket(control_request["user_uid"])
+                    process_destroy_comm_sock_request(
+                        control_request["user_uid"]
+                    )
         except Exception:
             traceback.print_exc(file=sys.stderr)
             ## Need to explicitly kill privleapd and exit the thread
