@@ -230,22 +230,26 @@ def resolved_user_in_name_list(
     """
     Returns True if the already-resolved user (known canonical name and uid) is
     named by any entry in name_list. Entries are matched WITHOUT a fresh NSS
-    lookup -- a numeric entry against the uid, a name entry against the
-    canonical name, classified exactly as normalize_user_id would -- so this
-    cannot fail open on a transient resolution failure. A fresh resolution
-    additionally catches a non-canonical alias. Use for a DENY check, where a
-    resolution failure must never silently drop the match.
+    lookup -- a plain-string compare of each entry against the canonical name,
+    and a numeric entry against the uid -- so this cannot fail open on a
+    transient resolution failure. A fresh resolution additionally catches a
+    non-canonical alias. Use for a DENY check, where a resolution failure must
+    never silently drop the match.
 
     May be called by any thread.
     """
 
     for entry in name_list:
+        ## Resolution-independent canonical-NAME match: compare directly to the
+        ## resolved name for EVERY entry. This must NOT be gated on the
+        ## USER_GROUP_NAME regex -- a valid NSS name outside it (uppercase,
+        ## dotted, a trailing-'$' Samba machine account) would then be silently
+        ## dropped and the DENY would fail open.
+        if entry == user_info.pw_name:
+            return True
+        ## Resolution-independent NUMERIC match: a numeric entry against the uid,
+        ## so a numeric deny entry still matches during a transient NSS outage.
         if PrivleapCommon.validate_id(
-            entry, PrivleapValidateType.USER_GROUP_NAME
-        ):
-            if entry == user_info.pw_name:
-                return True
-        elif PrivleapCommon.validate_id(
             entry, PrivleapValidateType.USER_GROUP_UID
         ):
             if int(entry) == user_info.pw_uid:
