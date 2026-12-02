@@ -1237,9 +1237,9 @@ class PrivleapAction:
 ConfigData: TypeAlias = Tuple[
     list[PrivleapAction],
     list[int],
-    list[int],
-    list[int],
-    list[int],
+    list[str],
+    list[str],
+    list[str],
 ]
 
 
@@ -1342,9 +1342,14 @@ class PrivleapCommon:
 
         action_output_list: list[PrivleapAction] = []
         persistent_uid_output_list: list[int] = []
-        allowed_uid_output_list: list[int] = []
-        allowed_gid_output_list: list[int] = []
-        expected_disallowed_uid_output_list: list[int] = []
+        ## Store NAMES; resolve to uids/gids at access time (is_user_allowed and
+        ## the expected-disallowed gate), NOT here. Resolving at parse froze the
+        ## id lists -- a user/group unresolvable then (added later, or an
+        ## early-boot NSS window) was silently dropped and denied a comm socket
+        ## until a leapctl --reload, the same freeze fixed for AuthorizedUsers.
+        allowed_user_name_output_list: list[str] = []
+        allowed_group_name_output_list: list[str] = []
+        expected_disallowed_user_name_output_list: list[str] = []
         current_section_type: PrivleapConfigSection = PrivleapConfigSection.NONE
         line_idx: int = 0
         detect_comment_regex: re.Pattern[str] = re.compile(r"\s*#")
@@ -1509,30 +1514,12 @@ class PrivleapCommon:
                 ):
                     if config_key == "User":
                         assert config_val is not None
-                        user_id_struct = PrivleapCommon.normalize_user_id(
-                            config_val
-                        )
-                        if user_id_struct is not None:
-                            if (
-                                user_id_struct.pw_uid
-                                not in allowed_uid_output_list
-                            ):
-                                allowed_uid_output_list.append(
-                                    user_id_struct.pw_uid
-                                )
+                        if config_val not in allowed_user_name_output_list:
+                            allowed_user_name_output_list.append(config_val)
                     elif config_key == "Group":
                         assert config_val is not None
-                        group_id_struct = PrivleapCommon.normalize_group_id(
-                            config_val
-                        )
-                        if group_id_struct is not None:
-                            if (
-                                group_id_struct.gr_gid
-                                not in allowed_gid_output_list
-                            ):
-                                allowed_gid_output_list.append(
-                                    group_id_struct.gr_gid
-                                )
+                        if config_val not in allowed_group_name_output_list:
+                            allowed_group_name_output_list.append(config_val)
                     else:
                         return (
                             f"{config_file}:{line_idx}:error:Unrecognized "
@@ -1545,17 +1532,13 @@ class PrivleapCommon:
                 ):
                     if config_key == "User":
                         assert config_val is not None
-                        user_id_struct = PrivleapCommon.normalize_user_id(
+                        if (
                             config_val
-                        )
-                        if user_id_struct is not None:
-                            if (
-                                user_id_struct.pw_uid
-                                not in expected_disallowed_uid_output_list
-                            ):
-                                expected_disallowed_uid_output_list.append(
-                                    user_id_struct.pw_uid
-                                )
+                            not in expected_disallowed_user_name_output_list
+                        ):
+                            expected_disallowed_user_name_output_list.append(
+                                config_val
+                            )
                     else:
                         return (
                             f"{config_file}:{line_idx}:error:Unrecognized "
@@ -1661,9 +1644,9 @@ class PrivleapCommon:
         return (
             action_output_list,
             persistent_uid_output_list,
-            allowed_uid_output_list,
-            allowed_gid_output_list,
-            expected_disallowed_uid_output_list,
+            allowed_user_name_output_list,
+            allowed_group_name_output_list,
+            expected_disallowed_user_name_output_list,
         )
 
     @staticmethod

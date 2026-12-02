@@ -104,9 +104,9 @@ class PrivleapdGlobal:
     socket_list: list[PrivleapdSocketInfo] = []
     action_list: list[PrivleapAction] = []
     persistent_uid_list: list[int] = []
-    allowed_uid_list: list[int] = []
-    allowed_gid_list: list[int] = []
-    expected_disallowed_uid_list: list[int] = []
+    allowed_user_name_list: list[str] = []
+    allowed_group_name_list: list[str] = []
+    expected_disallowed_user_name_list: list[str] = []
 
     ## Readable and writable by main thread only
     sdnotify_object: sdnotify.SystemdNotifier = sdnotify.SystemdNotifier()
@@ -188,22 +188,57 @@ def user_in_allowed_group(user_uid: int) -> bool:
         )
         return False
 
+    ## Resolve the allowed group NAMES fresh on each call (see
+    ## PrivleapCommon.parse_config_file) so a group that becomes resolvable, or a
+    ## membership that changes, after config parse is honored without a reload.
+    allowed_gids: set[int] = set()
+    for group_name in PrivleapdGlobal.allowed_group_name_list:
+        group_info = PrivleapCommon.normalize_group_id(group_name)
+        if group_info is not None:
+            allowed_gids.add(group_info.gr_gid)
+    if len(allowed_gids) == 0:
+        return False
+
     for group_gid in os.getgrouplist(user_info.pw_name, user_info.pw_gid):
-        if group_gid in PrivleapdGlobal.allowed_gid_list:
+        if group_gid in allowed_gids:
             return True
 
     return False
 
 
-def is_user_allowed(user_uid: int) -> bool:
+def uid_matches_name_list(user_uid: int, name_list: list[str]) -> bool:
     """
-    Returns True if user_uid is present in the allowed uid list or is a
-    member of a group present in the allowed gid list.
+    Returns True if user_uid is the CURRENT resolution of any user name in
+    name_list. Resolves each name fresh (see PrivleapCommon.parse_config_file),
+    so a name unresolvable at config parse but resolvable now is honored.
 
     May be called by any thread.
     """
 
-    if user_uid in PrivleapdGlobal.allowed_uid_list:
+    for user_name in name_list:
+        user_info: pwd.struct_passwd | None = PrivleapCommon.normalize_user_id(
+            user_name
+        )
+        if user_info is not None and user_info.pw_uid == user_uid:
+            return True
+    return False
+
+
+def is_user_allowed(user_uid: int) -> bool:
+    """
+    Returns True if user_uid is a persistent user, is the current resolution of
+    an allowed user name, or is a member of an allowed group.
+
+    May be called by any thread.
+    """
+
+    ## Persistent users are concrete (a comm socket is pre-created for them at
+    ## daemon start) and are always allowed.
+    if user_uid in PrivleapdGlobal.persistent_uid_list:
+        return True
+    if uid_matches_name_list(
+        user_uid, PrivleapdGlobal.allowed_user_name_list
+    ):
         return True
     return user_in_allowed_group(user_uid)
 
@@ -321,7 +356,9 @@ def handle_control_create_msg(
         send_msg_safe(control_session, PrivleapControlServerControlErrorMsg())
         return
 
-    if user_id_struct.pw_uid in PrivleapdGlobal.expected_disallowed_uid_list:
+    if uid_matches_name_list(
+        user_id_struct.pw_uid, PrivleapdGlobal.expected_disallowed_user_name_list
+    ):
         logging.info(
             "Expected disallowed account '%s' requested a comm socket, "
             "request denied",
@@ -761,12 +798,18 @@ def authorize_user(
         ## Action has no restrictions, grant access
         return PrivleapdAuthStatus.AUTHORIZED
 
-    if len(action.auth_uids) != 0:
+    ## Resolve the authorized names ONCE per call. auth_uids / auth_gids are
+    ## properties that re-run NSS on every access, so repeated reads (auth_gids
+    ## is read once per group of the caller below) would multiply NSS lookups,
+    ## amplify load, and perturb the constant-time action-existence cloak.
+    auth_uids: list[int] = action.auth_uids
+    if len(auth_uids) != 0:
         ## Action exists but has restrictions on what users can run it.
-        if user_uid in action.auth_uids:
+        if user_uid in auth_uids:
             return PrivleapdAuthStatus.AUTHORIZED
 
-    if len(action.auth_gids) != 0:
+    auth_gids: list[int] = action.auth_gids
+    if len(auth_gids) != 0:
         ## Action exists but has restrictions on what groups can run it.
         ## We need to get the list of groups this user is a member of to
         ## determine whether they are authorized or not. os.getgrouplist only
@@ -774,7 +817,7 @@ def authorize_user(
         for gid in os.getgrouplist(
             user_id_struct.pw_name, user_id_struct.pw_gid
         ):
-            if gid in action.auth_gids:
+            if gid in auth_gids:
                 return PrivleapdAuthStatus.AUTHORIZED
 
     ## Action had restrictions that could not be met, deny access
@@ -1343,9 +1386,9 @@ def parse_config_file(
     config_file: Path,
     temp_action_list: list[PrivleapAction],
     temp_persistent_uid_list: list[int],
-    temp_allowed_uid_list: list[int],
-    temp_allowed_gid_list: list[int],
-    temp_expected_disallowed_uid_list: list[int],
+    temp_allowed_user_name_list: list[str],
+    temp_allowed_group_name_list: list[str],
+    temp_expected_disallowed_user_name_list: list[str],
 ) -> bool:
     """
     Parses a single config file.
@@ -1356,9 +1399,9 @@ def parse_config_file(
     config_result: ConfigData | str
     action_arr: list[PrivleapAction]
     persistent_uid_arr: list[int]
-    allowed_uid_arr: list[int]
-    allowed_gid_arr: list[int]
-    expected_disallowed_uid_arr: list[int]
+    allowed_user_name_arr: list[str]
+    allowed_group_name_arr: list[str]
+    expected_disallowed_user_name_arr: list[str]
 
     config_result = PrivleapCommon.parse_config_file(config_file)
     if isinstance(config_result, str):
@@ -1369,9 +1412,9 @@ def parse_config_file(
         return False
     action_arr = config_result[0]
     persistent_uid_arr = config_result[1]
-    allowed_uid_arr = config_result[2]
-    allowed_gid_arr = config_result[3]
-    expected_disallowed_uid_arr = config_result[4]
+    allowed_user_name_arr = config_result[2]
+    allowed_group_name_arr = config_result[3]
+    expected_disallowed_user_name_arr = config_result[4]
     duplicate_action_name: str | None = extend_target_arr(
         action_arr, temp_action_list
     )
@@ -1385,18 +1428,18 @@ def parse_config_file(
             logging.error("Error parsing config: '%s'", duplicate_action_error)
         return False
     for persistent_uid_item in persistent_uid_arr:
+        ## It isn't an error for duplicate persistent users to be defined, we
+        ## just skip over the duplicates. Persistent users are allowed via
+        ## is_user_allowed's persistent_uid_list check, not by merging here.
         append_if_not_in(persistent_uid_item, temp_persistent_uid_list)
-        ## Persistent users are automatically allowed users too.
-        append_if_not_in(persistent_uid_item, temp_allowed_uid_list)
-        ## It isn't an error for duplicate persistent users to be
-        ## defined, we just skip over the duplicates.
-    for allowed_uid_item in allowed_uid_arr:
-        append_if_not_in(allowed_uid_item, temp_allowed_uid_list)
-    for allowed_gid_item in allowed_gid_arr:
-        append_if_not_in(allowed_gid_item, temp_allowed_gid_list)
-    for expected_disallowed_uid_item in expected_disallowed_uid_arr:
+    for allowed_user_name_item in allowed_user_name_arr:
+        append_if_not_in(allowed_user_name_item, temp_allowed_user_name_list)
+    for allowed_group_name_item in allowed_group_name_arr:
+        append_if_not_in(allowed_group_name_item, temp_allowed_group_name_list)
+    for expected_disallowed_user_name_item in expected_disallowed_user_name_arr:
         append_if_not_in(
-            expected_disallowed_uid_item, temp_expected_disallowed_uid_list
+            expected_disallowed_user_name_item,
+            temp_expected_disallowed_user_name_list,
         )
     return True
 
@@ -1430,9 +1473,9 @@ def parse_config_files() -> bool:
     config_file_list: list[Path] = []
     temp_action_list: list[PrivleapAction] = []
     temp_persistent_uid_list: list[int] = []
-    temp_allowed_uid_list: list[int] = []
-    temp_allowed_gid_list: list[int] = []
-    temp_expected_disallowed_uid_list: list[int] = []
+    temp_allowed_user_name_list: list[str] = []
+    temp_allowed_group_name_list: list[str] = []
+    temp_expected_disallowed_user_name_list: list[str] = []
 
     for config_dir in PrivleapdGlobal.config_dir_list:
         temp_config_file_list: list[Path] = []
@@ -1503,9 +1546,9 @@ def parse_config_files() -> bool:
                 config_file,
                 temp_action_list,
                 temp_persistent_uid_list,
-                temp_allowed_uid_list,
-                temp_allowed_gid_list,
-                temp_expected_disallowed_uid_list,
+                temp_allowed_user_name_list,
+                temp_allowed_group_name_list,
+                temp_expected_disallowed_user_name_list,
             ):
                 return False
         except Exception as e:
@@ -1515,10 +1558,10 @@ def parse_config_files() -> bool:
             return False
     PrivleapdGlobal.action_list = temp_action_list
     PrivleapdGlobal.persistent_uid_list = temp_persistent_uid_list
-    PrivleapdGlobal.allowed_uid_list = temp_allowed_uid_list
-    PrivleapdGlobal.allowed_gid_list = temp_allowed_gid_list
-    PrivleapdGlobal.expected_disallowed_uid_list = (
-        temp_expected_disallowed_uid_list
+    PrivleapdGlobal.allowed_user_name_list = temp_allowed_user_name_list
+    PrivleapdGlobal.allowed_group_name_list = temp_allowed_group_name_list
+    PrivleapdGlobal.expected_disallowed_user_name_list = (
+        temp_expected_disallowed_user_name_list
     )
     return True
 
