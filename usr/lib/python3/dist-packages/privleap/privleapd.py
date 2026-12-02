@@ -233,21 +233,27 @@ def resolved_user_in_name_list(
     normalize_user_id would -- a numeric string is a UID, anything else a name:
 
     * a NUMERIC entry matches ONLY the uid (never an account whose name happens
-      to be that same number);
+      to be that same number); an all-digit string that overflows validate_id's
+      length cap is a malformed UID, never reinterpreted as a name;
     * a NAME entry matches the canonical name by a plain-string compare (NO fresh
       NSS lookup, and NOT gated on the USER_GROUP_NAME regex, so a valid name
       outside it -- uppercase, dotted, a trailing-'$' Samba machine account -- is
       never dropped), OR, via a fresh getpwnam that ALSO bypasses that regex gate,
       a listed non-canonical alias of the uid.
 
-    The canonical-name and numeric-uid matches need no resolution, so they cannot
-    fail open on a transient NSS outage; an alias-only entry inherently needs a
-    lookup, so list the uid or the canonical name where that matters. Use for a
-    DENY check, where a resolution failure must never silently drop the match.
+    TWO passes, resolution-free FIRST: pass 1 does only the uid and canonical-name
+    compares (zero NSS calls), pass 2 resolves the remaining name entries via
+    getpwnam ONLY if pass 1 found no match. So a user listed by uid or canonical
+    name can never be missed -- nor block the single-threaded control loop -- on a
+    transient NSS outage, and an alias-only entry that stalls or errors is reached
+    only when nothing cheaper matched. Use for a DENY check, where a resolution
+    failure must never silently drop the match.
 
     May be called by any thread.
     """
 
+    ## Pass 1: resolution-free. No getpwnam -- cannot block or raise on NSS.
+    name_entries: list[str] = []
     for entry in name_list:
         if PrivleapCommon.validate_id(
             entry, PrivleapValidateType.USER_GROUP_UID
@@ -258,16 +264,26 @@ def resolved_user_in_name_list(
             if int(entry) == user_info.pw_uid:
                 return True
             continue
-        ## Name entry. (a) resolution-independent canonical-name compare.
+        ## An all-digit string that failed the UID check is an over-long/malformed
+        ## UID, NOT a name -- never resolve it as a username.
+        if entry.isdigit():
+            continue
+        ## Name entry: resolution-independent canonical-name compare.
         if entry == user_info.pw_name:
             return True
-        ## (b) fresh resolution to catch a listed alias of the uid, incl. a name
-        ## outside USER_GROUP_NAME (case-folding NSS): getpwnam DIRECTLY, not via
-        ## normalize_user_id whose regex gate would drop such a name -> fail open.
+        name_entries.append(entry)
+    ## Pass 2: resolve each remaining NAME via getpwnam DIRECTLY (bypassing
+    ## normalize_user_id, whose USER_GROUP_NAME regex gate would drop a valid name
+    ## outside it -> fail open) to catch a listed non-canonical alias of the uid.
+    ## Catch ValueError too: getpwnam raises it on an embedded NUL byte, and
+    ## UnicodeEncodeError (a ValueError subclass) on a name unencodable in the
+    ## filesystem encoding -- the config parser stores such bytes verbatim, and an
+    ## uncaught raise here propagates to control_handler_loop and kills the daemon.
+    for entry in name_entries:
         try:
             if pwd.getpwnam(entry).pw_uid == user_info.pw_uid:
                 return True
-        except (KeyError, OSError):
+        except (KeyError, OSError, ValueError):
             continue
     return False
 
