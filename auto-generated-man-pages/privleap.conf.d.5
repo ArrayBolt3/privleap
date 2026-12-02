@@ -38,9 +38,9 @@ Description: Specifies one or more users that shall be permitted to communicate 
 .IP
 Keys:
 .IP
-\fBUser\fR: Specifies a user to mark as "allowed"\. This key may appear multiple times in the section\. The same user can be specified multiple times\. The name is resolved fresh on each access check: if it does not currently resolve it matches no one, and a later\-created account is then honored without a reload\.
+\fBUser\fR: Specifies a user to mark as "allowed"\. This key may appear multiple times in the section\. The same user can be specified multiple times\. If the specified user does not exist, the user is skipped over\.
 .IP
-\fBGroup\fR: Specifies a user group to mark as "allowed"\. All users who are a member of the specified group will be considered "allowed"\. This key may appear multiple times in the section\. The same group can be specified multiple times\. The group and its membership are resolved fresh on each access check: a group that does not currently resolve matches no one, and a later\-created group or membership change is honored without a reload\.
+\fBGroup\fR: Specifies a user group to mark as "allowed"\. All users who are a member of the specified group will be considered "allowed"\. This key may appear multiple times in the section\. The same group can be specified multiple times\. If the specified group does not exist, the group is skipped over\.
 .TP
 \fB[persistent\-users]\fR
 Description: Specifies one or more users that shall always have open communication sockets for communicating with privleapd\. Users that are specified as "persistent" are automatically considered "allowed" as well\. The communication sockets for persistent users cannot be destroyed via a request from a privileged privleap client\. The \fB[persistent\-users]\fR section can be specified more than once in privleap's configuration\. The contents of each section will be stacked on top of each other\.
@@ -54,7 +54,7 @@ Description: Specifies one or more users that shall not be permitted to communic
 .IP
 Keys:
 .IP
-\fBUser\fR: Specifies a user to mark as "expected disallowed"\. This key may appear multiple times in the section\. The same user can be specified multiple times\. The name is resolved fresh on each access check: if it does not currently resolve it matches no one, and a later\-created account is then honored without a reload\.
+\fBUser\fR: Specifies a user to mark as "expected disallowed"\. This key may appear multiple times in the section\. The same user can be specified multiple times\. If the specified user does not exist, the user is skipped over\.
 .TP
 \fB[action:*]\fR
 Description: Action headers define an action that can be run via privleapd\. Headers that start with \fBaction:\fR are interpreted as action headers\. The text after the \fB:\fR is interpreted as the action name\. Each action header must appear only once in privleap's configuration, attempting to define two actions with the same header is an error\.
@@ -63,9 +63,9 @@ Keys:
 .IP
 \fBCommand\fR: A single line of Bash code to run when this action is triggered\. This code will be passed verbatim to \fB/usr/bin/bash \-c\fR\.
 .IP
-\fBAuthorizedUsers\fR: A comma\-separated list of users that are permitted to run this action\. Each name is resolved fresh on each authorization check: a name that does not currently resolve matches no one, and a later\-created account is then honored without a reload\.
+\fBAuthorizedUsers\fR: A comma\-separated list of users that are permitted to run this action\. If a user is specified that does not exit, it will be skipped over\.
 .IP
-\fBAuthorizedGroups\fR: A comma\-separated list of groups who's users are permitted to run this action\. Each group and its membership are resolved fresh on each authorization check: a group that does not currently resolve matches no one, and a later\-created group or membership change is honored without a reload\.
+\fBAuthorizedGroups\fR: A comma\-separated list of groups who's users are permitted to run this action\. If a group is specified that does not exist, it will be skipped over\.
 .IP
 \fBTargetUser\fR: The user the action will run as\. Defaults to 'root'\. It is an error to specify a nonexistent user here\.
 .IP

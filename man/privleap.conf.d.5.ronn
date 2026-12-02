@@ -68,16 +68,13 @@ The following headers are recognized:
 
   `User`: Specifies a user to mark as "allowed". This key may appear
   multiple times in the section. The same user can be specified multiple
-  times. The name is resolved fresh on each access check: if it does not
-  currently resolve it matches no one, and a later-created account is then
-  honored without a reload.
+  times. If the specified user does not exist, the user is skipped over.
 
   `Group`: Specifies a user group to mark as "allowed". All users who are a
   member of the specified group will be considered "allowed". This key may
   appear multiple times in the section. The same group can be specified
-  multiple times. The group and its membership are resolved fresh on each
-  access check: a group that does not currently resolve matches no one, and a
-  later-created group or membership change is honored without a reload.
+  multiple times. If the specified group does not exist, the group is skipped
+  over.
 
 * `[persistent-users]` :
   Description: Specifies one or more users that shall always have open
@@ -109,9 +106,8 @@ The following headers are recognized:
 
   `User`: Specifies a user to mark as "expected disallowed". This key may
   appear multiple times in the section. The same user can be specified
-  multiple times. The name is resolved fresh on each access check: if it does
-  not currently resolve it matches no one, and a later-created account is then
-  honored without a reload.
+  multiple times. If the specified user does not exist, the user is skipped
+  over.
 
 * `[action:*]` :
   Description: Action headers define an action that can be run via privleapd.
@@ -126,15 +122,12 @@ The following headers are recognized:
   This code will be passed verbatim to `/usr/bin/bash -c`.
 
   `AuthorizedUsers`: A comma-separated list of users that are permitted to run
-  this action. Each name is resolved fresh on each authorization check: a name
-  that does not currently resolve matches no one, and a later-created account
-  is then honored without a reload.
+  this action. If a user is specified that does not exit, it will be skipped
+  over.
 
   `AuthorizedGroups`: A comma-separated list of groups who's users are
-  permitted to run this action. Each group and its membership are resolved
-  fresh on each authorization check: a group that does not currently resolve
-  matches no one, and a later-created group or membership change is honored
-  without a reload.
+  permitted to run this action. If a group is specified that does not exist,
+  it will be skipped over.
 
   `TargetUser`: The user the action will run as. Defaults to 'root'. It is an
   error to specify a nonexistent user here.
