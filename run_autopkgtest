@@ -107,35 +107,31 @@ run_autopkgtest() {
     test_component="${1:-}"
   fi
 
-  ## --clean only PURGES artifacts; it must not require the heavier autopkgtest
-  ## testbed deps (autopkgtest/mmdebstrap/debhelper/keyring/uidmap). Run it after
-  ## just its OWN prerequisites -- safe-rm and the project tree -- then exit, so
-  ## declining an autopkgtest install can no longer abort a cleanup.
-  if [ "${stop_after_clean}" = 'true' ]; then
-    if ! [ -f '/usr/bin/safe-rm' ]; then
-      offer_package_install 'safe-rm'
-    fi
-    if [ "$(basename "${privleap_project_dir}")" != 'privleap' ]; then
-      1>&2 echo 'The run_autopkgtest script does not appear to be in the root of the privleap source tree!'
+  ## Clean-mode dependency checks and initial setup
+  if ! [ -f '/usr/bin/safe-rm' ]; then
+    offer_package_install 'safe-rm'
+  fi
+
+  if [ "$(basename "${privleap_project_dir}")" != 'privleap' ]; then
+    1>&2 echo 'The run_autopkgtest script does not appear to be in the root of the privleap source tree!'
+    exit 1
+  fi
+  if [ "$(pwd)" != "${privleap_project_dir}" ]; then
+    cd "${privleap_project_dir}" >/dev/null || {
+      1>&2 echo 'Cannot change to privleap source tree directory!'
       exit 1
-    fi
-    if [ "$(pwd)" != "${privleap_project_dir}" ]; then
-      cd "${privleap_project_dir}" >/dev/null || {
-        1>&2 echo 'Cannot change to privleap source tree directory!'
-        exit 1
-      }
-    fi
-    clean_test_artifacts
+    }
+  fi
+
+  clean_test_artifacts
+  if [ "${stop_after_clean}" = 'true' ]; then
     exit 0
   fi
 
-  ## Dependency checks
+  ## Test-mode dependency checks
   if ! [ -x '/usr/bin/unshare' ]; then
     1>&2 echo 'unshare is not executable or does not exist!'
     exit 1
-  fi
-  if ! [ -f '/usr/bin/safe-rm' ]; then
-    offer_package_install 'safe-rm'
   fi
   if ! [ -f '/usr/bin/autopkgtest' ]; then
     offer_package_install 'autopkgtest'
@@ -151,10 +147,6 @@ run_autopkgtest() {
   fi
   if ! [ -f '/usr/bin/newuidmap' ] || ! [ -f '/usr/bin/newgidmap' ]; then
     offer_package_install 'uidmap'
-  fi
-  if [ "$(basename "${privleap_project_dir}")" != 'privleap' ]; then
-    1>&2 echo 'The run_autopkgtest script does not appear to be in the root of the privleap source tree!'
-    exit 1
   fi
   if [ "$(stat -c "%u|%a" /usr/bin/newuidmap)" != '0|4755' ]; then
     if [ -f /run/qubes/persistent-rw-only ] \
@@ -178,19 +170,10 @@ run_autopkgtest() {
       exit 1
     fi
   fi
-  if [ "$(pwd)" != "${privleap_project_dir}" ]; then
-    cd "${privleap_project_dir}" >/dev/null || {
-      1>&2 echo 'Cannot change to privleap source tree directory!'
-      exit 1
-    }
-  fi
 
   if [ "${delete_old_tarball}" = 'true' ]; then
     safe-rm -f -- "${autopkgtest_tarball_path}"
   fi
-
-  ## --clean already purged + exited above; here it always cleans before building.
-  clean_test_artifacts
 
   if ! [ -f "${autopkgtest_tarball_path}" ]; then
     create_autopkgtest_tarball
