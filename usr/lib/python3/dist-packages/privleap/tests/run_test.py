@@ -5422,6 +5422,22 @@ def main() -> NoReturn:
         format="%(funcName)s: %(levelname)s: %(message)s", level=logging.INFO
     )
     print_test_header()
+
+    ## Validate the requested components BEFORE any root setup. Empty argv or a typo
+    ## (e.g. "leaprn") used to run NO suite yet leave all_asserts_passed True and
+    ## exit 0 -- a silent pass. Fail loud instead.
+    components_to_test: list[str] = sys.argv[1:]
+    valid_components: set[str] = {"leapctl", "leaprun", "privleapd"}
+    unknown_components: list[str] = [
+        comp for comp in components_to_test if comp not in valid_components
+    ]
+    if not components_to_test or unknown_components:
+        logging.error(
+            "usage: run_test <leapctl|leaprun|privleapd> [...] (got: %s)",
+            " ".join(components_to_test) if components_to_test else "<none>",
+        )
+        sys.exit(2)
+
     ensure_running_as_root()
     for setup_account_name in [
         "privleaptestone",
@@ -5440,8 +5456,6 @@ def main() -> NoReturn:
         )
     erase_old_privleap_config()
     write_privleap_test_config()
-
-    components_to_test: list[str] = sys.argv[1:]
 
     if "leapctl" in components_to_test:
         run_leapctl_tests()
