@@ -78,6 +78,8 @@ def cleanup_and_exit(exit_code: int) -> NoReturn:
                 LeaprunGlobal.stdin_restore_blocking,
             )
         except OSError:
+            ## The fd may already be closed on exit; restoring its blocking
+            ## mode is best-effort, so a failure here is ignorable.
             pass
         LeaprunGlobal.stdin_restore_fd = None
     if LeaprunGlobal.comm_session is not None:
@@ -489,6 +491,8 @@ def handle_response() -> NoReturn:
                         PrivleapCommClientStdinCloseMsg()
                     )
                 except Exception:
+                    ## Socket already torn down; the exit code stays
+                    ## authoritative, so give up quietly.
                     pass
                 stdin_eof_sent = True
 
