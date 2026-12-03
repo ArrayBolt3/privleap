@@ -419,6 +419,9 @@ def handle_response() -> NoReturn:
         if processing_trigger and stdin_buf != b"":
             while stdin_buf != b"":
                 ## NOTE: This could be more efficient.
+                ## FIXME: When faced with an stdin flood, this ends up timing
+                ## out at the UNIX socket level while trying to send to
+                ## privleapd.
                 try:
                     LeaprunGlobal.comm_session.send_msg(
                         PrivleapCommClientStdinMsg(stdin_buf[:1024])

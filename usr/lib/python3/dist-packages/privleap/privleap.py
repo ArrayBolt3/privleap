@@ -1279,6 +1279,9 @@ class PrivleapCommon:
     user_name_regex: re.Pattern[str] = re.compile(r"[a-z_][-a-z0-9_]*\$?\Z")
     uid_regex: re.Pattern[str] = re.compile(r"[0-9]+\Z")
     signal_name_regex: re.Pattern[str] = re.compile(r"[-A-Za-z0-9_.]+\Z")
+    ## For each tuple, field 1 is the argument count lower bound, field 2 is
+    ## the argument count upper bound, and field 3 is whether a binary blob is
+    ## expected or not.
     msg_arg_blob_data: dict[str, tuple[int, int, bool]] = {
         "CREATE": (1, 1, False),
         "DESTROY": (1, 1, False),
@@ -1293,6 +1296,7 @@ class PrivleapCommon:
         "SIGNAL": (1, 1, False),
         "ACCESS_CHECK": (1, 63, False),
         "TERMINATE": (0, 0, False),
+        "STDIN": (0, 0, True),
         "TRIGGER": (0, 0, False),
         "TRIGGER_ERROR": (0, 0, False),
         "RESULT_STDOUT": (0, 0, True),

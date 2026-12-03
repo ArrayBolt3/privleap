@@ -901,6 +901,7 @@ def monitor_action_ipc(
                     and not stdin_done
                 ):
                     stdin_buf += ipc_check_rslt.stdin_bytes
+                    ready_fds.remove(comm_session.backend_socket.fileno())
 
                 ## Note that we do not error out if an STDIN message is sent
                 ## to an action that does not have StreamStdin=true set.
@@ -920,6 +921,8 @@ def monitor_action_ipc(
                 if not stdin_done and stdin_buf != b"":
                     try:
                         action_process.stdin.write(stdin_buf)
+                        action_process.stdin.flush()
+                        stdin_buf = b""
                     except BlockingIOError as e:
                         if e.characters_written > 0:
                             stdin_buf = stdin_buf[e.characters_written :]
