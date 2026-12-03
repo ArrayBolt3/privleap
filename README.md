@@ -7,20 +7,20 @@ control of the machine. Unlike directly executable privilege escalation
 frameworks like sudo, privleap runs as a background service that listens for
 signals from other applications. Each signal can request a particular,
 pre-configured action to be taken. Signals are authenticated, and each action
-is taken only if the signal passes authentication. Any console output from the
-action is then returned to the caller. This system allows privleap to function
-without being SUID-root, and avoids a lot of the potential pitfalls of sudo,
-doas, run0, etc.
+is taken only if the signal passes authentication. Once an action is running,
+stdout and stderr from it is streamed to the client. Client stdin is not
+streamed to the action by default, but this can be enabled for individual
+actions. This system allows privleap to function without being SUID-root,
+avoids a lot of the potential pitfalls of sudo, doas, run0, etc, and provides
+additional protection for actions that might not expect untrusted input.
 
 privleap is designed for security first and usability second. As such, it may
 not be suitable for all use cases where you may have previously used sudo or
-the like. In particular, privleap *intentionally* does not allow two-way
-communication between the non-privileged user and the actions they run. If you
-need two-way communication, you are encouraged to use
-[OpenDoas](https://github.com/Duncaen/OpenDoas), a fork of OpenBSD's `doas`
-designed for Linux and with PAM support added. Support for two-way
-communication may be added in the future if demand for such a feature is high
-enough.
+the like. For instance, privleap *intentionally* does not require a user to
+reauthenticate to run an action. A user can run any action they are authorized
+to run at any time. It is assumed that the system's other security controls
+such as login prompts, screen lockers, etc. will prevent this from being
+misused.
 
 privleap consists of three executables: `leaprun` (the client), `leapctl` (a
 privileged client for interacting with privleap's control mechanism), and
@@ -57,6 +57,7 @@ test suite:
 * debian-archive-keyring
 * mmdebstrap
 * python3
+* uidmap
 
 Additionally, the `/usr/bin/newuidmap` and `/usr/bin/newgidmap`
 executables must be SUID-root.
@@ -69,15 +70,14 @@ The test suite leverages Debian's autopkgtest tool, which allows running
 the test suite in an isolated environment, unaffected by the host's
 configuration for the most part. To run the tests, simply run the
 `run_autopkgtest` script from the root of the source tree. The script will
-function regardless of your current working directory when you
-call it. Do **NOT** attempt to run the tests directly, they can cause damage
-to the system they are run on!
+function regardless of your current working directory when you call it. Do
+**NOT** attempt to run the tests directly, they will cause damage to the system
+they are run on!
 
 `run_autopkgtest` creates an unshare tarball under
-`~/.cache/sbuild/trixie-amd64.tar.zst` (which is where autopkgtest
-expects to find it). This tarball may eventually become outdated as packages
-in Debian are upgraded, or it may end up improperly built if you interrupt
-`run_autopkgtest` while it is building the tarball initially. If for some
-reason you need to rebuild this tarball from scratch before running the next
-test, run `run_autopkgtest --reset-tarball`. This will delete the tarball
-and regenerate it, then run the tests as usual.
+`~/.cache/sbuild/trixie-amd64.tar.zst`. This tarball may eventually become
+outdated as packages in Debian are upgraded, or it may end up improperly built
+if you interrupt `run_autopkgtest` while it is building the tarball initially.
+If for some reason you need to rebuild this tarball from scratch before running
+the next test, run `run_autopkgtest --reset-tarball`. This will delete the
+tarball and regenerate it, then run the tests as usual.

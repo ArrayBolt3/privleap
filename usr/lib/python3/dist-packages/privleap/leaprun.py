@@ -23,6 +23,7 @@ from types import FrameType
 from .privleap import (
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
     PrivleapCommServerAccessCheckResultsEndMsg,
@@ -262,139 +263,169 @@ def handle_response() -> NoReturn:
     processing_trigger: bool = False
     unauth_signal_list: list[str] = []
     auth_signal_list: list[str] = []
+    stdin_buf: bytes = b""
+    socket_fileno: int = LeaprunGlobal.comm_session.backend_socket.fileno()
+    stdin_fileno: int = sys.stdin.fileno()
+    stdin_closed: bool = False
+    select_fd_list: list[int] = [socket_fileno, stdin_fileno]
+
+    os.set_blocking(stdin_fileno, False)
 
     while True:
-        try:
-            check_terminate_session()
+        check_terminate_session()
 
-            ## TODO: Use epoll here.
-            ready_streams: Tuple[list[int], list[int], list[int]] = (
-                select.select(
-                    [LeaprunGlobal.comm_session.backend_socket.fileno()],
-                    [],
-                    [],
-                    0.1,
-                )
-            )
+        ## TODO: Use epoll here.
+        ready_streams: Tuple[list[int], list[int], list[int]] = select.select(
+            select_fd_list,
+            [],
+            [],
+            0.1,
+        )
 
-            if (
-                LeaprunGlobal.comm_session.backend_socket.fileno()
-                in ready_streams[0]
-            ):
+        read_input: bool = False
+        comm_msg: PrivleapMsg | None = None
+        if socket_fileno in ready_streams[0]:
+            try:
                 comm_msg = LeaprunGlobal.comm_session.get_msg()
-            else:
-                continue
-        except Exception:
-            if processing_trigger:
-                generic_error(
-                    "Action triggered, but privleapd closed the connection "
-                    "before sending all output!"
-                )
-            else:
-                generic_error(
-                    "privleapd didn't return a valid message sequence!"
-                )
+                read_input = True
+            except Exception:
+                if processing_trigger:
+                    generic_error(
+                        "Action triggered, but privleapd closed the "
+                        "connection before sending all output!"
+                    )
+                else:
+                    generic_error(
+                        "privleapd didn't return a valid message sequence!"
+                    )
+        if stdin_fileno in ready_streams[0] and not stdin_closed:
+            try:
+                stdin_buf += sys.stdin.buffer.read()
+                read_input = True
+            except OSError:
+                stdin_closed = True
+                select_fd_list.remove(stdin_fileno)
+        if not read_input:
+            continue
 
-        if isinstance(comm_msg, PrivleapCommServerUnauthorizedMsg):
-            if len(unauth_signal_list) > 0:
-                generic_error(
-                    "privleapd returned two 'UNAUTHORIZED' messages in the "
-                    + "same session!"
-                )
-            if processing_trigger:
-                generic_error(
-                    "privleapd returned an 'UNAUTHORIZED' message after "
-                    + "having sent a 'TRIGGER' message!"
-                )
-            unauth_signal_list = comm_msg.signal_name_list
-            if not LeaprunGlobal.check_mode:
-                ## When not running in auth mode, UNAUTHORIZED is the last
-                ## message the server will send.
+        if comm_msg is not None:
+            if isinstance(comm_msg, PrivleapCommServerUnauthorizedMsg):
+                if len(unauth_signal_list) > 0:
+                    generic_error(
+                        "privleapd returned two 'UNAUTHORIZED' messages in the "
+                        + "same session!"
+                    )
+                if processing_trigger:
+                    generic_error(
+                        "privleapd returned an 'UNAUTHORIZED' message after "
+                        + "having sent a 'TRIGGER' message!"
+                    )
+                unauth_signal_list = comm_msg.signal_name_list
+                if not LeaprunGlobal.check_mode:
+                    ## When not running in auth mode, UNAUTHORIZED is the last
+                    ## message the server will send.
+                    print_auth_notice(auth_signal_list, unauth_signal_list)
+                    cleanup_and_exit(1)
+
+            elif isinstance(comm_msg, PrivleapCommServerAuthorizedMsg):
+                if not LeaprunGlobal.check_mode:
+                    generic_error(
+                        "privleapd returned an 'AUTHORIZED' message when leaprun "
+                        + "was not in check mode!"
+                    )
+                ## We don't need to check if processing_trigger is True, because we
+                ## reject a 'TRIGGER' message sent when in check mode.
+                if len(auth_signal_list) != 0:
+                    generic_error(
+                        "privleapd returned two 'AUTHORIZED' messages in the "
+                        + "same session!"
+                    )
+                auth_signal_list = comm_msg.signal_name_list
+
+            elif isinstance(
+                comm_msg, PrivleapCommServerAccessCheckResultsEndMsg
+            ):
+                if not LeaprunGlobal.check_mode:
+                    generic_error(
+                        "privleapd returned an 'ACCESS_CHECK_RESULTS_END' "
+                        + "message when leaprun was not in check mode!"
+                    )
+                if len(unauth_signal_list) == 0 and len(auth_signal_list) == 0:
+                    generic_error(
+                        "privleapd returned an 'ACCESS_CHECK_RESULTS_END' "
+                        + "message before sending an 'AUTHORIZED' or "
+                        + "'UNAUTHORIZED' message!"
+                    )
                 print_auth_notice(auth_signal_list, unauth_signal_list)
+                if len(unauth_signal_list) == 0:
+                    cleanup_and_exit(0)
                 cleanup_and_exit(1)
 
-        elif isinstance(comm_msg, PrivleapCommServerAuthorizedMsg):
-            if not LeaprunGlobal.check_mode:
+            elif isinstance(comm_msg, PrivleapCommServerTriggerErrorMsg):
+                if LeaprunGlobal.check_mode:
+                    generic_error(
+                        "privleapd returned a 'TRIGGER_ERROR' message when "
+                        + "leaprun was in check mode!"
+                    )
                 generic_error(
-                    "privleapd returned an 'AUTHORIZED' message when leaprun "
-                    + "was not in check mode!"
+                    "An error was encountered launching action "
+                    f"{repr(LeaprunGlobal.signal_name_list[0])}."
                 )
-            ## We don't need to check if processing_trigger is True, because we
-            ## reject a 'TRIGGER' message sent when in check mode.
-            if len(auth_signal_list) != 0:
-                generic_error(
-                    "privleapd returned two 'AUTHORIZED' messages in the "
-                    + "same session!"
-                )
-            auth_signal_list = comm_msg.signal_name_list
 
-        elif isinstance(comm_msg, PrivleapCommServerAccessCheckResultsEndMsg):
-            if not LeaprunGlobal.check_mode:
-                generic_error(
-                    "privleapd returned an 'ACCESS_CHECK_RESULTS_END' "
-                    + "message when leaprun was not in check mode!"
-                )
-            if len(unauth_signal_list) == 0 and len(auth_signal_list) == 0:
-                generic_error(
-                    "privleapd returned an 'ACCESS_CHECK_RESULTS_END' "
-                    + "message before sending an 'AUTHORIZED' or "
-                    + "'UNAUTHORIZED' message!"
-                )
-            print_auth_notice(auth_signal_list, unauth_signal_list)
-            if len(unauth_signal_list) == 0:
-                cleanup_and_exit(0)
-            cleanup_and_exit(1)
+            elif isinstance(comm_msg, PrivleapCommServerTriggerMsg):
+                if processing_trigger:
+                    generic_error(
+                        "privleapd returned two 'TRIGGER' messages in the same "
+                        + "session!"
+                    )
+                if LeaprunGlobal.check_mode:
+                    generic_error(
+                        "privleapd returned a 'TRIGGER' message when leaprun was "
+                        + "in check mode!"
+                    )
+                processing_trigger = True
 
-        elif isinstance(comm_msg, PrivleapCommServerTriggerErrorMsg):
-            if LeaprunGlobal.check_mode:
-                generic_error(
-                    "privleapd returned a 'TRIGGER_ERROR' message when "
-                    + "leaprun was in check mode!"
+            elif isinstance(comm_msg, PrivleapCommServerResultStdoutMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned a 'RESULT_STDOUT' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                _ = sys.stdout.buffer.write(
+                    cast(Buffer, comm_msg.stdout_bytes)
                 )
-            generic_error(
-                "An error was encountered launching action "
-                f"{repr(LeaprunGlobal.signal_name_list[0])}."
-            )
 
-        elif isinstance(comm_msg, PrivleapCommServerTriggerMsg):
-            if processing_trigger:
-                generic_error(
-                    "privleapd returned two 'TRIGGER' messages in the same "
-                    + "session!"
+            elif isinstance(comm_msg, PrivleapCommServerResultStderrMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned a 'RESULT_STDERR' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                _ = sys.stderr.buffer.write(
+                    cast(Buffer, comm_msg.stderr_bytes)
                 )
-            if LeaprunGlobal.check_mode:
-                generic_error(
-                    "privleapd returned a 'TRIGGER' message when leaprun was "
-                    + "in check mode!"
-                )
-            processing_trigger = True
 
-        elif isinstance(comm_msg, PrivleapCommServerResultStdoutMsg):
-            if not processing_trigger:
-                generic_error(
-                    "privleapd returned a 'RESULT_STDOUT' message before a "
-                    + "'TRIGGER' message!"
-                )
-            _ = sys.stdout.buffer.write(cast(Buffer, comm_msg.stdout_bytes))
+            elif isinstance(comm_msg, PrivleapCommServerResultExitcodeMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned a 'RESULT_EXITCODE' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                cleanup_and_exit(comm_msg.exit_code)
 
-        elif isinstance(comm_msg, PrivleapCommServerResultStderrMsg):
-            if not processing_trigger:
-                generic_error(
-                    "privleapd returned a 'RESULT_STDERR' message before a "
-                    + "'TRIGGER' message!"
-                )
-            _ = sys.stderr.buffer.write(cast(Buffer, comm_msg.stderr_bytes))
+            else:
+                unexpected_msg_error(comm_msg)
 
-        elif isinstance(comm_msg, PrivleapCommServerResultExitcodeMsg):
-            if not processing_trigger:
-                generic_error(
-                    "privleapd returned a 'RESULT_EXITCODE' message before a "
-                    + "'TRIGGER' message!"
-                )
-            cleanup_and_exit(comm_msg.exit_code)
-
-        else:
-            unexpected_msg_error(comm_msg)
+        if processing_trigger and stdin_buf != b"":
+            while stdin_buf != b"":
+                ## NOTE: This could be more efficient.
+                try:
+                    LeaprunGlobal.comm_session.send_msg(
+                        PrivleapCommClientStdinMsg(stdin_buf[:1024])
+                    )
+                    stdin_buf = stdin_buf[1024:]
+                except Exception:
+                    generic_error("Could not send stdin block to privleapd!")
 
 
 # pylint: disable=unused-argument
@@ -444,7 +475,10 @@ def main() -> NoReturn:
 
     if not 1 <= len(LeaprunGlobal.signal_name_list) <= 63:
         print_usage()
-    if len(LeaprunGlobal.signal_name_list) > 1 and not LeaprunGlobal.check_mode:
+    if (
+        len(LeaprunGlobal.signal_name_list) > 1
+        and not LeaprunGlobal.check_mode
+    ):
         print_usage()
 
     if override_user_info is None and override_user_fakeroot_only:

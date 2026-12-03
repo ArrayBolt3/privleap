@@ -308,7 +308,9 @@ class PrivleapCommClientAccessCheckMsg(PrivleapMsg):
                 if not PrivleapCommon.validate_id(
                     signal_name, PrivleapValidateType.SIGNAL_NAME
                 ):
-                    raise ValueError(f"Signal name '{signal_name}' is invalid.")
+                    raise ValueError(
+                        f"Signal name '{signal_name}' is invalid."
+                    )
         self.signal_name_list: list[str] = signal_name_list
 
     def serialize(self) -> bytes:
@@ -323,7 +325,7 @@ class PrivleapCommClientAccessCheckMsg(PrivleapMsg):
 
 class PrivleapCommClientTerminateMsg(PrivleapMsg):
     """
-    Privleapd message.
+    Privleap message.
 
     Sent from client to server.
 
@@ -332,6 +334,26 @@ class PrivleapCommClientTerminateMsg(PrivleapMsg):
     """
 
     name = "TERMINATE"
+
+
+class PrivleapCommClientStdinMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from client to server.
+
+    Sends stdin contents from the client to the running action.
+    """
+
+    name = "STDIN"
+
+    def __init__(self, stdin_bytes: bytes):
+        self.stdin_bytes: bytes = stdin_bytes
+
+    def serialize(self) -> bytes:
+        return (f"{self.name} {self.get_arg_count_lower_bound_chr()} ").encode(
+            "utf-8"
+        ) + self.stdin_bytes
 
 
 class PrivleapCommServerTriggerMsg(PrivleapMsg):
@@ -448,7 +470,9 @@ class PrivleapCommServerAuthorizedMsg(PrivleapMsg):
                 if not PrivleapCommon.validate_id(
                     signal_name, PrivleapValidateType.SIGNAL_NAME
                 ):
-                    raise ValueError(f"Signal name '{signal_name}' is invalid.")
+                    raise ValueError(
+                        f"Signal name '{signal_name}' is invalid."
+                    )
         self.signal_name_list: list[str] = signal_name_list
 
     def serialize(self) -> bytes:
@@ -490,7 +514,9 @@ class PrivleapCommServerUnauthorizedMsg(PrivleapMsg):
                 if not PrivleapCommon.validate_id(
                     signal_name, PrivleapValidateType.SIGNAL_NAME
                 ):
-                    raise ValueError(f"Signal name '{signal_name}' is invalid.")
+                    raise ValueError(
+                        f"Signal name '{signal_name}' is invalid."
+                    )
         self.signal_name_list: list[str] = signal_name_list
 
     def serialize(self) -> bytes:
@@ -784,7 +810,9 @@ class PrivleapSession:
                 continue
 
             ## Grab the detected string
-            found_string: str = recv_buf[recv_buf_pos:space_idx].decode("utf-8")
+            found_string: str = recv_buf[recv_buf_pos:space_idx].decode(
+                "utf-8"
+            )
 
             if i == 1:
                 ## This is the argument count, parse it
@@ -911,6 +939,9 @@ class PrivleapSession:
                 return PrivleapCommClientAccessCheckMsg(param_list)
             if msg_type_str == "TERMINATE":
                 return PrivleapCommClientTerminateMsg()
+            if msg_type_str == "STDIN":
+                assert blob is not None
+                return PrivleapCommClientStdinMsg(blob)
             raise ValueError(
                 f"Invalid message type '{msg_type_str}' for socket"
             )
@@ -1007,6 +1038,7 @@ class PrivleapSession:
                 PrivleapCommClientSignalMsg,
                 PrivleapCommClientAccessCheckMsg,
                 PrivleapCommClientTerminateMsg,
+                PrivleapCommClientStdinMsg,
             ):
                 raise ValueError("Invalid message type for socket.")
 
@@ -1112,6 +1144,7 @@ class PrivleapTargetIdentMissingError(Exception):
     """
 
 
+# pylint: disable=too-many-instance-attributes
 class PrivleapAction:
     """
     A single action defined by privleap's configuration.
@@ -1127,6 +1160,7 @@ class PrivleapAction:
         auth_group_ids: list[str] | None = None,
         target_user_id: str | int | None = None,
         target_group_id: str | int | None = None,
+        stream_stdin: bool | None = None,
     ):
         self.action_name: str | None = None
         self.action_command: str | None = None
@@ -1135,6 +1169,7 @@ class PrivleapAction:
         self.target_uid: int | None = None
         self.target_gid: int | None = None
         self.auth_restricted: bool = False
+        self.stream_stdin: bool = False
 
         if action_name is None:
             raise ValueError("action_name is empty")
@@ -1213,6 +1248,8 @@ class PrivleapAction:
         self.action_command = action_command
         self.target_uid = target_user_id
         self.target_gid = target_group_id
+        if stream_stdin:
+            self.stream_stdin = True
 
 
 ConfigData: TypeAlias = Tuple[
@@ -1326,7 +1363,9 @@ class PrivleapCommon:
         allowed_uid_output_list: list[int] = []
         allowed_gid_output_list: list[int] = []
         expected_disallowed_uid_output_list: list[int] = []
-        current_section_type: PrivleapConfigSection = PrivleapConfigSection.NONE
+        current_section_type: PrivleapConfigSection = (
+            PrivleapConfigSection.NONE
+        )
         line_idx: int = 0
         detect_comment_regex: re.Pattern[str] = re.compile(r"\s*#")
         detect_header_regex: re.Pattern[str] = re.compile(r"\[.*]\Z")
@@ -1337,6 +1376,7 @@ class PrivleapCommon:
         current_auth_group_ids: list[str] = []
         current_target_user_id: str | None = None
         current_target_group_id: str | None = None
+        current_stream_stdin: bool | None = None
         first_header_parsed: bool = False
         with open(config_file, "r", encoding="utf-8") as conf_stream:
             if not PrivleapCommon.check_secure_file_permissions(
@@ -1361,7 +1401,10 @@ class PrivleapCommon:
 
                 if detect_header_regex.match(line):
                     if first_header_parsed:
-                        if current_section_type == PrivleapConfigSection.ACTION:
+                        if (
+                            current_section_type
+                            == PrivleapConfigSection.ACTION
+                        ):
                             assert current_header_name is not None
                             assert current_action_name is not None
                             if current_action_command is None:
@@ -1398,6 +1441,7 @@ class PrivleapCommon:
                                         current_auth_group_ids,
                                         current_target_user_id,
                                         current_target_group_id,
+                                        current_stream_stdin,
                                     )
                                 )
                             except PrivleapTargetIdentMissingError:
@@ -1591,6 +1635,19 @@ class PrivleapCommon:
                                 f"Multiple 'TargetGroup' keys in action "
                                 f"'{current_action_name}'"
                             )
+                    elif config_key == "StreamStdin":
+                        config_val = config_val.lower()
+                        if config_val == "true":
+                            current_stream_stdin = True
+                        elif config_val == "false":
+                            current_stream_stdin = False
+                        else:
+                            return (
+                                f"{config_file}:{line_idx}:error:"
+                                f"'StreamStdin' value '{config_val}' in "
+                                f"action '{current_action_name}' is neither "
+                                "'true' nor 'false'"
+                            )
                     else:
                         return (
                             f"{config_file}:{line_idx}:error:Unrecognized "
@@ -1632,6 +1689,7 @@ class PrivleapCommon:
                         current_auth_group_ids,
                         current_target_user_id,
                         current_target_group_id,
+                        current_stream_stdin,
                     )
                 )
             except PrivleapTargetIdentMissingError:
