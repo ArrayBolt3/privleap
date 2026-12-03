@@ -23,6 +23,7 @@ from types import FrameType
 from .privleap import (
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinCloseMsg,
     PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
@@ -58,13 +59,27 @@ class LeaprunGlobal:
     terminate_session: bool = False
     user_uid: int = os.geteuid()
     comm_session: PrivleapSession | None = None
+    ## stdin fd whose O_NONBLOCK we toggled, and its original mode, so every
+    ## exit path can restore it (see restore note in handle_response).
+    stdin_restore_fd: int | None = None
+    stdin_restore_blocking: bool = True
 
 
 def cleanup_and_exit(exit_code: int) -> NoReturn:
     """
-    Ensures any active session is closed, then exits.
+    Ensures any active session is closed and the inherited stdin is restored,
+    then exits.
     """
 
+    if LeaprunGlobal.stdin_restore_fd is not None:
+        try:
+            os.set_blocking(
+                LeaprunGlobal.stdin_restore_fd,
+                LeaprunGlobal.stdin_restore_blocking,
+            )
+        except OSError:
+            pass
+        LeaprunGlobal.stdin_restore_fd = None
     if LeaprunGlobal.comm_session is not None:
         LeaprunGlobal.comm_session.close_session()
     sys.exit(exit_code)
@@ -267,27 +282,47 @@ def handle_response() -> NoReturn:
     socket_fileno: int = LeaprunGlobal.comm_session.backend_socket.fileno()
     stdin_fileno: int = sys.stdin.fileno()
     stdin_closed: bool = False
+    stdin_eof: bool = False
+    stdin_eof_sent: bool = False
     select_fd_list: list[int] = [socket_fileno, stdin_fileno]
 
+    ## Read stdin without blocking so a client that is both receiving output
+    ## and forwarding stdin never stalls. O_NONBLOCK lives on the open file
+    ## description, which is shared with the parent shell, so it MUST be
+    ## restored on exit (done in cleanup_and_exit) or the shell's next read
+    ## fails with EAGAIN. Duplicating the fd would not help: a dup shares the
+    ## same description and thus the same flag.
+    LeaprunGlobal.stdin_restore_blocking = os.get_blocking(stdin_fileno)
+    LeaprunGlobal.stdin_restore_fd = stdin_fileno
     os.set_blocking(stdin_fileno, False)
 
     while True:
         check_terminate_session()
 
+        ## Ask to write stdin to the server only once the action is triggered
+        ## and there is either buffered stdin to forward or a pending EOF to
+        ## announce. Gating the send on socket writability (rather than a tight
+        ## send loop) lets the same iteration keep draining the server's output,
+        ## so a large stdin cannot deadlock against unread stdout/stderr.
+        stdin_send_pending: bool = processing_trigger and (
+            stdin_buf != b"" or (stdin_eof and not stdin_eof_sent)
+        )
+        write_fd_list: list[int] = (
+            [socket_fileno] if stdin_send_pending else []
+        )
+
         ## TODO: Use epoll here.
         ready_streams: Tuple[list[int], list[int], list[int]] = select.select(
             select_fd_list,
-            [],
+            write_fd_list,
             [],
             0.1,
         )
 
-        read_input: bool = False
         comm_msg: PrivleapMsg | None = None
         if socket_fileno in ready_streams[0]:
             try:
                 comm_msg = LeaprunGlobal.comm_session.get_msg()
-                read_input = True
             except Exception:
                 if processing_trigger:
                     generic_error(
@@ -299,14 +334,26 @@ def handle_response() -> NoReturn:
                         "privleapd didn't return a valid message sequence!"
                     )
         if stdin_fileno in ready_streams[0] and not stdin_closed:
+            stdin_chunk: bytes | None = None
             try:
-                stdin_buf += sys.stdin.buffer.read()
-                read_input = True
+                stdin_chunk = os.read(stdin_fileno, 65536)
+            except BlockingIOError:
+                ## Spurious readiness, nothing to read right now.
+                stdin_chunk = None
             except OSError:
+                ## stdin errored, treat it as end-of-file.
                 stdin_closed = True
+                stdin_eof = True
                 select_fd_list.remove(stdin_fileno)
-        if not read_input:
-            continue
+            if stdin_chunk == b"":
+                ## End-of-file. Stop selecting stdin (an EOF fd stays readable
+                ## forever, which would otherwise spin), and arrange to tell the
+                ## server so it closes the action's stdin.
+                stdin_closed = True
+                stdin_eof = True
+                select_fd_list.remove(stdin_fileno)
+            elif stdin_chunk:
+                stdin_buf += stdin_chunk
 
         if comm_msg is not None:
             if isinstance(comm_msg, PrivleapCommServerUnauthorizedMsg):
@@ -416,19 +463,34 @@ def handle_response() -> NoReturn:
             else:
                 unexpected_msg_error(comm_msg)
 
-        if processing_trigger and stdin_buf != b"":
-            while stdin_buf != b"":
-                ## NOTE: This could be more efficient.
-                ## FIXME: When faced with an stdin flood, this ends up timing
-                ## out at the UNIX socket level while trying to send to
-                ## privleapd.
+        ## Forward at most one block per iteration, and only when the socket is
+        ## writable, then loop back to drain the server's output. Once all
+        ## buffered stdin is sent, announce EOF so the server closes the
+        ## action's stdin and the action stops waiting on a read.
+        if processing_trigger and socket_fileno in ready_streams[1]:
+            if stdin_buf != b"":
                 try:
                     LeaprunGlobal.comm_session.send_msg(
                         PrivleapCommClientStdinMsg(stdin_buf[:1024])
                     )
                     stdin_buf = stdin_buf[1024:]
                 except Exception:
-                    generic_error("Could not send stdin block to privleapd!")
+                    generic_error(
+                        "Could not send stdin block to privleapd!"
+                    )
+            elif stdin_eof and not stdin_eof_sent:
+                ## Announcing EOF is a courtesy so the server closes the
+                ## action's stdin. If the socket is already gone the action has
+                ## been torn down anyway, so a failure here is not fatal: the
+                ## exit code (or a read-side error) remains the authoritative
+                ## result. Give up quietly rather than failing a good run.
+                try:
+                    LeaprunGlobal.comm_session.send_msg(
+                        PrivleapCommClientStdinCloseMsg()
+                    )
+                except Exception:
+                    pass
+                stdin_eof_sent = True
 
 
 # pylint: disable=unused-argument

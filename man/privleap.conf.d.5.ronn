@@ -136,7 +136,7 @@ The following headers are recognized:
   an error to specify a nonexistent group here.
 
   `StreamStdin`: Whether to forward stdin from the client to the running
-  action. Can be set to either `true` or `false`, defaults to `false. WARNING:
+  action. Can be set to either `true` or `false`, defaults to `false`. WARNING:
   Setting this option to `true` will allow the user running an action to
   provide it with arbitrary untrusted data! Only enable this for actions that
   have been explicitly designed for this.

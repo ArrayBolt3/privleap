@@ -32,6 +32,7 @@ from .privleap import (
     PrivleapAction,
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinCloseMsg,
     PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
@@ -793,12 +794,12 @@ def check_client_ipc_msg(
     comm_session: PrivleapSession,
     ready_fds: list[int],
     action_name: str,
-) -> PrivleapCommClientStdinMsg | bool:
+) -> PrivleapCommClientStdinMsg | PrivleapCommClientStdinCloseMsg | bool:
     """
     Checks if the client has sent a message, and does preliminary handling.
-    Returns an STDIN message if one is available, True if a TERMINATE message
-    was received or the message type cannot be recognized and the caller
-    should terminate, False if nothing was received.
+    Returns an STDIN or STDIN_EOF message if one is available, True if a
+    TERMINATE message was received or the message type cannot be recognized
+    and the caller should terminate, False if nothing was received.
     """
 
     assert comm_session.user_uid is not None
@@ -821,7 +822,10 @@ def check_client_ipc_msg(
                 uid_to_username(comm_session.user_uid),
             )
             return True
-        if isinstance(comm_msg, PrivleapCommClientStdinMsg):
+        if isinstance(
+            comm_msg,
+            (PrivleapCommClientStdinMsg, PrivleapCommClientStdinCloseMsg),
+        ):
             return comm_msg
         logging.error(
             "Received invalid message type '%s' from client run by "
@@ -876,10 +880,21 @@ def monitor_action_ipc(
     epoll_obj.register(listen_socket_info.term_notify_read_fd, select.EPOLLIN)
 
     try:
+        ## For a non-streaming action run_action has already closed stdin, so
+        ## its fileno() would raise. Only resolve it when stdin is streamed;
+        ## every use below is guarded by `not stdin_done`, which stays True for
+        ## a non-streaming action.
+        action_stdin_fd: int = -1
+        if running_action.stream_stdin:
+            action_stdin_fd = action_process.stdin.fileno()
         stdout_done: bool = False
         stderr_done: bool = False
         stdin_done: bool = not running_action.stream_stdin
         stdin_buf: bytes = b""
+        ## Client announced end-of-file on its stdin.
+        stdin_eof: bool = False
+        ## Action stdin is registered for EPOLLOUT because its pipe is full.
+        stdin_out_registered: bool = False
 
         while not stdout_done or not stderr_done or not stdin_done:
             ready_fds: list[int] = [x[0] for x in epoll_obj.poll()]
@@ -888,28 +903,46 @@ def monitor_action_ipc(
                 if listen_socket_info.should_terminate:
                     return
 
-                ipc_check_rslt: PrivleapCommClientStdinMsg | bool = (
-                    check_client_ipc_msg(
-                        comm_session, ready_fds, running_action.action_name
-                    )
+                ipc_check_rslt: (
+                    PrivleapCommClientStdinMsg
+                    | PrivleapCommClientStdinCloseMsg
+                    | bool
+                ) = check_client_ipc_msg(
+                    comm_session, ready_fds, running_action.action_name
                 )
                 if ipc_check_rslt is True:
                     ## Termination or unknown message received, bail.
                     return
-                if (
-                    isinstance(ipc_check_rslt, PrivleapCommClientStdinMsg)
-                    and not stdin_done
+                if isinstance(
+                    ipc_check_rslt,
+                    (
+                        PrivleapCommClientStdinMsg,
+                        PrivleapCommClientStdinCloseMsg,
+                    ),
                 ):
-                    stdin_buf += ipc_check_rslt.stdin_bytes
-                    ready_fds.remove(comm_session.backend_socket.fileno())
+                    ## A message was consumed from the socket this round. Drop
+                    ## the socket fd from ready_fds unconditionally so the inner
+                    ## loop does not call get_msg again on an already-drained
+                    ## socket (which would time out and kill a still-running
+                    ## action). Any further buffered data is re-reported by the
+                    ## next epoll poll.
+                    if comm_session.backend_socket.fileno() in ready_fds:
+                        ready_fds.remove(comm_session.backend_socket.fileno())
+                    if not stdin_done:
+                        if isinstance(
+                            ipc_check_rslt, PrivleapCommClientStdinMsg
+                        ):
+                            stdin_buf += ipc_check_rslt.stdin_bytes
+                        else:
+                            stdin_eof = True
 
-                ## Note that we do not error out if an STDIN message is sent
-                ## to an action that does not have StreamStdin=true set.
-                ## leaprun doesn't know if an action supports stdin streaming
-                ## or not, and we don't want an action to accidentally
-                ## terminate if the user accidentally types in a terminal
-                ## window where an action is running. STDIN messages are
-                ## silently ignored instead.
+                ## Note that we do not error out if an STDIN or STDIN_EOF
+                ## message is sent to an action that does not have
+                ## StreamStdin=true set. leaprun doesn't know if an action
+                ## supports stdin streaming or not, and we don't want an action
+                ## to accidentally terminate if the user accidentally types in
+                ## a terminal window where an action is running. Such messages
+                ## are silently ignored instead.
 
                 stdout_buf: bytes | None = None
                 stderr_buf: bytes | None = None
@@ -918,18 +951,36 @@ def monitor_action_ipc(
                     stdout_buf = action_process.stdout.read(1024)
                 if not stderr_done:
                     stderr_buf = action_process.stderr.read(1024)
-                if not stdin_done and stdin_buf != b"":
-                    try:
-                        action_process.stdin.write(stdin_buf)
-                        action_process.stdin.flush()
-                        stdin_buf = b""
-                    except BlockingIOError as e:
-                        if e.characters_written > 0:
-                            stdin_buf = stdin_buf[e.characters_written :]
-                    except OSError:
-                        ## Action probably closed stdin or terminated.
-                        stdin_done = True
-                        stdin_buf = b""
+                if not stdin_done:
+                    if stdin_buf != b"":
+                        try:
+                            written: int = os.write(action_stdin_fd, stdin_buf)
+                            stdin_buf = stdin_buf[written:]
+                        except BlockingIOError:
+                            ## Pipe full, wait for EPOLLOUT instead of spinning.
+                            pass
+                        except OSError:
+                            ## Action probably closed stdin or terminated.
+                            stdin_done = True
+                            stdin_buf = b""
+                    ## Park a full pipe on epoll and stop watching a drained one
+                    ## (EPOLLOUT is level-triggered and would fire endlessly).
+                    if not stdin_done and stdin_buf != b"":
+                        if not stdin_out_registered:
+                            epoll_obj.register(
+                                action_stdin_fd, select.EPOLLOUT
+                            )
+                            stdin_out_registered = True
+                    else:
+                        if stdin_out_registered:
+                            epoll_obj.unregister(action_stdin_fd)
+                            stdin_out_registered = False
+                        if stdin_eof and not stdin_done and stdin_buf == b"":
+                            ## All forwarded stdin is written and the client is
+                            ## at EOF: close the action's stdin so it observes
+                            ## EOF rather than blocking on a read forever.
+                            action_process.stdin.close()
+                            stdin_done = True
 
                 if stdout_buf == b"":
                     stdout_done = True
@@ -956,12 +1007,15 @@ def monitor_action_ipc(
                     ## be set once the subprocess object's buffers have been
                     ## drained, so we only need to set stdin_done here.
                     stdin_done = True
+                    if stdin_out_registered:
+                        epoll_obj.unregister(action_stdin_fd)
+                        stdin_out_registered = False
 
                 # pylint: disable=too-many-boolean-expressions
                 if (
                     (stdout_buf is None or stdout_done)
                     and (stderr_buf is None or stderr_done)
-                    and (stdin_buf == b"" or stdin_done)
+                    and (stdin_buf == b"" or stdin_done or stdin_out_registered)
                 ):
                     break
 

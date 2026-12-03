@@ -356,6 +356,20 @@ class PrivleapCommClientStdinMsg(PrivleapMsg):
         ) + self.stdin_bytes
 
 
+class PrivleapCommClientStdinCloseMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from client to server.
+
+    Indicates the client has reached end-of-file on its stdin. The server
+    closes the running action's stdin once buffered stdin is drained, so the
+    action observes EOF rather than blocking on a read forever.
+    """
+
+    name = "STDIN_EOF"
+
+
 class PrivleapCommServerTriggerMsg(PrivleapMsg):
     """
     Privleap message.
@@ -942,6 +956,8 @@ class PrivleapSession:
             if msg_type_str == "STDIN":
                 assert blob is not None
                 return PrivleapCommClientStdinMsg(blob)
+            if msg_type_str == "STDIN_EOF":
+                return PrivleapCommClientStdinCloseMsg()
             raise ValueError(
                 f"Invalid message type '{msg_type_str}' for socket"
             )
@@ -1039,6 +1055,7 @@ class PrivleapSession:
                 PrivleapCommClientAccessCheckMsg,
                 PrivleapCommClientTerminateMsg,
                 PrivleapCommClientStdinMsg,
+                PrivleapCommClientStdinCloseMsg,
             ):
                 raise ValueError("Invalid message type for socket.")
 
@@ -1297,6 +1314,7 @@ class PrivleapCommon:
         "ACCESS_CHECK": (1, 63, False),
         "TERMINATE": (0, 0, False),
         "STDIN": (0, 0, True),
+        "STDIN_EOF": (0, 0, False),
         "TRIGGER": (0, 0, False),
         "TRIGGER_ERROR": (0, 0, False),
         "RESULT_STDOUT": (0, 0, True),

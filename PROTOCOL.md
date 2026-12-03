@@ -177,6 +177,12 @@ socket:
 * `STDIN` - Sends a block of data to the running action's stdin. Supports no
   arguments. Includes a binary blob. May only be sent after receiving a
   `TRIGGER` message at some prior point in the session.
+* `STDIN_EOF` - Indicates that the client has reached end-of-file on its
+  stdin. On receipt, `privleapd` closes the running action's stdin once all
+  previously sent `STDIN` blocks have been written, so the action observes EOF
+  rather than blocking on a read. Supports no arguments. Does not include a
+  binary blob. May only be sent after receiving a `TRIGGER` message, and
+  should be sent after the last `STDIN` block.
 
 `privleapd` can send the following messages, which clients must be able to
 understand:
