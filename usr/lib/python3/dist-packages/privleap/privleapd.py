@@ -62,6 +62,16 @@ from .privleap import (
 )
 
 
+## Max bytes of client stdin staged in the daemon between a socket read and the
+## action's own stdin pipe. An action that never drains its stdin would
+## otherwise grow this without bound in the root daemon (a local OOM DoS from
+## an authorized client running `leaprun <deaf-action> < /dev/zero`). Past the
+## cap the client socket is left unread, so the kernel socket buffer -- not
+## daemon RSS -- holds the backlog and the client blocks. 1 MiB smooths bursty
+## forwarding while bounding per-session memory.
+STDIN_FORWARD_BUF_MAX: int = 1024 * 1024
+
+
 ## Likely no good way to simplify this
 # pylint: disable=too-many-instance-attributes
 @dataclass
@@ -840,6 +850,7 @@ def check_client_ipc_msg(
 
 ## Probably no good way to simplify this
 # pylint: disable=too-many-branches, too-many-statements
+# pylint: disable=too-many-locals, too-many-nested-blocks
 def monitor_action_ipc(
     comm_session: PrivleapSession,
     running_action: PrivleapAction,
@@ -895,6 +906,9 @@ def monitor_action_ipc(
         stdin_eof: bool = False
         ## Action stdin is registered for EPOLLOUT because its pipe is full.
         stdin_out_registered: bool = False
+        ## Client socket is registered for EPOLLIN. Dropped while stdin_buf is
+        ## over the cap so the daemon stops staging more (backpressure).
+        comm_in_registered: bool = True
 
         while not stdout_done or not stderr_done or not stdin_done:
             ready_fds: list[int] = [x[0] for x in epoll_obj.poll()]
@@ -981,6 +995,25 @@ def monitor_action_ipc(
                             ## EOF rather than blocking on a read forever.
                             action_process.stdin.close()
                             stdin_done = True
+
+                ## Backpressure. While more than STDIN_FORWARD_BUF_MAX of unsent
+                ## stdin is staged, stop reading the client socket: epoll no
+                ## longer reports it, the kernel socket buffer fills, and the
+                ## client's writes block -- so a client streaming to an action
+                ## that never drains its stdin cannot grow daemon RSS without
+                ## bound. Resume once the buffer drains or stdin is done (the
+                ## socket must stay watched then to notice TERMINATE/close).
+                if not stdin_done and len(stdin_buf) >= STDIN_FORWARD_BUF_MAX:
+                    if comm_in_registered:
+                        epoll_obj.unregister(
+                            comm_session.backend_socket.fileno()
+                        )
+                        comm_in_registered = False
+                elif not comm_in_registered:
+                    epoll_obj.register(
+                        comm_session.backend_socket.fileno(), select.EPOLLIN
+                    )
+                    comm_in_registered = True
 
                 if stdout_buf == b"":
                     stdout_done = True
