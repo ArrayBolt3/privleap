@@ -70,6 +70,8 @@ Keys:
 \fBTargetUser\fR: The user the action will run as\. Defaults to 'root'\. It is an error to specify a nonexistent user here\.
 .IP
 \fBTargetGroup\fR: The group the action will run as\. Defaults to 'root'\. It is an error to specify a nonexistent group here\.
+.IP
+\fBStreamStdin\fR: Whether to forward stdin from the client to the running action\. Can be set to either \fBtrue\fR or \fBfalse\fR, defaults to \fBfalse\. WARNING: Setting this option to\fRtrue` will allow the user running an action to provide it with arbitrary untrusted data! Only enable this for actions that have been explicitly designed for this\.
 .SH "NOTES"
 privleapd must be restarted for any changes to the configuration directory to take effect\.
 .P

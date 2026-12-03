@@ -197,7 +197,9 @@ def leapctl_assert_command(
 
     global leapctl_asserts_passed
     global leapctl_asserts_failed
-    if assert_command_result(command_data, exit_code, stdout_data, stderr_data):
+    if assert_command_result(
+        command_data, exit_code, stdout_data, stderr_data
+    ):
         logging.info("Assert passed: %s", command_data)
         leapctl_asserts_passed += 1
     else:
@@ -736,7 +738,14 @@ def leaprun_server_invalid_msg_seq_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -766,7 +775,14 @@ def leaprun_server_late_cutoff_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -793,7 +809,14 @@ def leaprun_server_early_cutoff_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -856,7 +879,14 @@ def leaprun_terminate_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -904,7 +934,14 @@ def leaprun_midaction_cutoff_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -961,7 +998,9 @@ def leaprun_multi_unauthorized_test(bogus: str) -> bool:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientAccessCheckMsg):
-            logging.error("Did not get an 'ACCESS_CHECK' message from leaprun!")
+            logging.error(
+                "Did not get an 'ACCESS_CHECK' message from leaprun!"
+            )
             return False
         if len(return_msg.signal_name_list) > 1:
             logging.error("Too many items in access check signal name list!")
@@ -1003,7 +1042,14 @@ def leaprun_unauth_after_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1047,7 +1093,14 @@ def leaprun_auth_during_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1105,7 +1158,9 @@ def leaprun_multi_authorized_test(bogus: str) -> bool:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientAccessCheckMsg):
-            logging.error("Did not get an 'ACCESS_CHECK' message from leaprun!")
+            logging.error(
+                "Did not get an 'ACCESS_CHECK' message from leaprun!"
+            )
             return False
         if len(return_msg.signal_name_list) > 1:
             logging.error("Too many items in access check signal name list!")
@@ -1147,7 +1202,14 @@ def leaprun_access_check_end_during_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1205,7 +1267,9 @@ def leaprun_access_check_end_before_results_test(bogus: str) -> bool:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientAccessCheckMsg):
-            logging.error("Did not get an 'ACCESS_CHECK' message from leaprun!")
+            logging.error(
+                "Did not get an 'ACCESS_CHECK' message from leaprun!"
+            )
             return False
         if len(return_msg.signal_name_list) > 1:
             logging.error("Too many items in access check signal name list!")
@@ -1259,7 +1323,9 @@ def leaprun_trigger_error_during_check_test(bogus: str) -> bool:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientAccessCheckMsg):
-            logging.error("Did not get an 'ACCESS_CHECK' message from leaprun!")
+            logging.error(
+                "Did not get an 'ACCESS_CHECK' message from leaprun!"
+            )
             return False
         if len(return_msg.signal_name_list) > 1:
             logging.error("Too many items in access check signal name list!")
@@ -1345,7 +1411,14 @@ def leaprun_multi_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1401,7 +1474,9 @@ def leaprun_trigger_during_check_test(bogus: str) -> bool:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientAccessCheckMsg):
-            logging.error("Did not get an 'ACCESS_CHECK' message from leaprun!")
+            logging.error(
+                "Did not get an 'ACCESS_CHECK' message from leaprun!"
+            )
             return False
         if len(return_msg.signal_name_list) > 1:
             logging.error("Too many items in access check signal name list!")
@@ -1438,7 +1513,14 @@ def leaprun_result_stdout_before_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1481,7 +1563,14 @@ def leaprun_result_stderr_before_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1524,7 +1613,14 @@ def leaprun_result_exitcode_before_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--test", "test-act-free"],
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "test-act-free",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -2506,7 +2602,9 @@ def id_to_config_info(file_id: str) -> tuple[str, str]:
             target_path = Path(PlTestGlobal.privleap_conf_dir, "crash.conf")
             target_contents = PlTestData.crash_config_file
         case "duplicate_action_config_file":
-            target_path = Path(PlTestGlobal.privleap_conf_dir, "duplicate.conf")
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "duplicate.conf"
+            )
             target_contents = PlTestData.duplicate_action_config_file
         case "wrongorder_config_file":
             target_path = Path(
@@ -2802,7 +2900,9 @@ def privleapd_create_invalid_user_socket_test(by_uid: str) -> bool:
     control_session.send_msg(PrivleapControlClientCreateMsg(user_id))
     control_server_msg: PrivleapMsg = control_session.get_msg()
     control_session.close_session()
-    if not isinstance(control_server_msg, PrivleapControlServerControlErrorMsg):
+    if not isinstance(
+        control_server_msg, PrivleapControlServerControlErrorMsg
+    ):
         logging.error(
             "privleapd returned unexpected message type: %s",
             type(control_server_msg),
@@ -2972,7 +3072,9 @@ def privleapd_create_blocked_user_socket_test(by_uid: str) -> bool:
     control_session.send_msg(PrivleapControlClientCreateMsg(user_id))
     control_server_msg: PrivleapMsg = control_session.get_msg()
     control_session.close_session()
-    if not isinstance(control_server_msg, PrivleapControlServerControlErrorMsg):
+    if not isinstance(
+        control_server_msg, PrivleapControlServerControlErrorMsg
+    ):
         logging.error(
             "privleapd returned unexpected message type: %s",
             type(control_server_msg),
@@ -3237,7 +3339,9 @@ def privleapd_send_invalid_comm_message_test(by_uid: str) -> bool:
         comm_session.backend_socket, b"\x00\x00\x00\x0fBOB 1 asdfghjkl"
     )
     comm_session.close_session()
-    if not compare_privleapd_stderr(PlTestData.send_invalid_comm_message_lines):
+    if not compare_privleapd_stderr(
+        PlTestData.send_invalid_comm_message_lines
+    ):
         return False
     return True
 
@@ -3479,7 +3583,9 @@ def privleapd_check_signal_response_test(test_data: str) -> bool:
             test_action = "test-act-bad-target-user"
         case "test-act-bad-target-group":
             expect_unauthorized = True
-            expect_privleapd_stderr = PlTestData.test_act_bad_target_group_lines
+            expect_privleapd_stderr = (
+                PlTestData.test_act_bad_target_group_lines
+            )
             test_action = "test-act-bad-target-group"
         case "test-act-deploy-local":
             expect_stdout_data = b"test-act-deploy-local\n"
@@ -3770,7 +3876,9 @@ def privleapd_config_reload_test(warning_type: str) -> bool:
     extra_reload_config_lines: list[str] = []
     match warning_type:
         case "bad_ident":
-            extra_reload_config_lines = PlTestData.config_reload_bad_ident_lines
+            extra_reload_config_lines = (
+                PlTestData.config_reload_bad_ident_lines
+            )
         case "":
             pass
         case _:
@@ -3805,7 +3913,9 @@ def privleapd_config_reload_fail_test(bogus: str) -> bool:
     control_session: PrivleapSession = PrivleapSession(is_control_session=True)
     control_session.send_msg(PrivleapControlClientReloadMsg())
     control_server_msg: PrivleapMsg = control_session.get_msg()
-    if not isinstance(control_server_msg, PrivleapControlServerControlErrorMsg):
+    if not isinstance(
+        control_server_msg, PrivleapControlServerControlErrorMsg
+    ):
         logging.error(
             "privleapd returned unexpected message type: %s",
             type(control_server_msg),
@@ -4053,7 +4163,9 @@ def privleapd_assert_command(
 
     global privleapd_asserts_passed
     global privleapd_asserts_failed
-    if assert_command_result(command_data, exit_code, stdout_data, stderr_data):
+    if assert_command_result(
+        command_data, exit_code, stdout_data, stderr_data
+    ):
         logging.info("Assert passed: %s", command_data)
         privleapd_asserts_passed += 1
     else:
@@ -5433,7 +5545,7 @@ def main() -> NoReturn:
     elif len(unknown_components) > 0:
         logging.error(
             "Unknown components to test '%s' were provided!",
-            " ".join(components_to_test)
+            " ".join(components_to_test),
         )
         sys.exit(2)
 

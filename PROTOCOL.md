@@ -174,6 +174,9 @@ socket:
   action and cease sending process output to the client. Supports no
   arguments. Does not include a binary blob. May only be sent after receiving
   a `TRIGGER` message at some prior point in the session.
+* `STDIN` - Sends a block of data to the running action's stdin. Supports no
+  arguments. Includes a binary blob. May only be sent after receiving a
+  `TRIGGER` message at some prior point in the session.
 
 `privleapd` can send the following messages, which clients must be able to
 understand:
@@ -231,10 +234,11 @@ understand:
   of `AUTHORIZED` and `UNAUTHORIZED` has already been sent.
 
 `privleapd` will only parse the first one of each of the above client-sent
-messages per session. When processing a `TRIGGER` message, `privleapd` will
-exit immediately after sending an `UNAUTHORIZED` `RESULT_EXITCODE` message.
-When processing an `ACCESS_CHECK` message, `privleapd` may exit after sending
-one or both of `AUTHORIZED` and `UNAUTHORIZED`.
+messages per session, with the exception of `STDIN`. When processing a
+`SIGNAL` message, `privleapd` will exit immediately after sending an
+`UNAUTHORIZED` or `RESULT_EXITCODE` message. When processing an `ACCESS_CHECK`
+message, `privleapd` may exit after sending one or both of `AUTHORIZED` and
+`UNAUTHORIZED`.
 
 In actual operation, the client (most likely `leaprun`) is expected to open a
 session with `privleapd` and send either a `SIGNAL` or `ACCESS_CHECK` message.
@@ -266,7 +270,3 @@ connection.
   also be used, but trying to forward PAM auth requests over a socket could be
   extremely difficult or impossible, so in practice this would probably end up
   bypassing PAM, which is potentially livable, but not ideal.
-* It may be useful to allow streaming stdin from the client to the server
-  eventually. This would have to be done carefully to prevent too much attack
-  surface from being present, potentially requiring some method of server-side
-  filtering of client-provided stdin data.
