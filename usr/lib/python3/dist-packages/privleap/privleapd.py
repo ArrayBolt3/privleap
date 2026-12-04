@@ -32,6 +32,7 @@ from .privleap import (
     PrivleapAction,
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
     PrivleapCommServerAccessCheckResultsEndMsg,
@@ -214,8 +215,8 @@ def uid_to_username(target_uid: int) -> str:
     user does not exist.
     """
 
-    user_id_struct: pwd.struct_passwd | None = PrivleapCommon.normalize_user_id(
-        target_uid
+    user_id_struct: pwd.struct_passwd | None = (
+        PrivleapCommon.normalize_user_id(target_uid)
     )
     user_name: str
     if user_id_struct is not None:
@@ -313,8 +314,8 @@ def handle_control_create_msg(
     """
 
     assert control_msg.user_id is not None
-    user_id_struct: pwd.struct_passwd | None = PrivleapCommon.normalize_user_id(
-        control_msg.user_id
+    user_id_struct: pwd.struct_passwd | None = (
+        PrivleapCommon.normalize_user_id(control_msg.user_id)
     )
     if user_id_struct is None:
         logging.warning("Account '%s' does not exist", control_msg.user_id)
@@ -337,7 +338,9 @@ def handle_control_create_msg(
             "Account '%s' is not allowed to have a comm socket",
             user_id_struct.pw_name,
         )
-        send_msg_safe(control_session, PrivleapControlServerDisallowedUserMsg())
+        send_msg_safe(
+            control_session, PrivleapControlServerDisallowedUserMsg()
+        )
         return
 
     for sock_info in PrivleapdGlobal.socket_list:
@@ -396,7 +399,9 @@ def socket_list_stop_sync(sock_idx: int) -> None:
         ## the socket down.
         target_socket_info.should_terminate = True
         try:
-            while target_socket_info.term_notify_write_pipe.write(b"\x00") == 0:
+            while (
+                target_socket_info.term_notify_write_pipe.write(b"\x00") == 0
+            ):
                 pass
         except BrokenPipeError:
             ## Thread is already in the process of shutting down
@@ -420,8 +425,8 @@ def destroy_comm_socket(
     ## We intentionally do not require that the user exists here, so that if a
     ## user has a comm socket in existence, but also has been deleted from the
     ## system, the comm socket can still be cleaned up.
-    user_id_struct: pwd.struct_passwd | None = PrivleapCommon.normalize_user_id(
-        user_id
+    user_id_struct: pwd.struct_passwd | None = (
+        PrivleapCommon.normalize_user_id(user_id)
     )
     target_uid: int
     real_user_name: str
@@ -672,7 +677,10 @@ def run_action(
     assert action_process.stderr is not None
     os.set_blocking(action_process.stdout.fileno(), False)
     os.set_blocking(action_process.stderr.fileno(), False)
-    action_process.stdin.close()
+    if not desired_action.stream_stdin:
+        action_process.stdin.close()
+    else:
+        os.set_blocking(action_process.stdin.fileno(), False)
     return action_process
 
 
@@ -781,90 +789,75 @@ def authorize_user(
     return PrivleapdAuthStatus.UNAUTHORIZED
 
 
-def assert_action_terminate(
-    comm_session: PrivleapSession, action_name: str
-) -> None:
+def check_client_ipc_msg(
+    comm_session: PrivleapSession,
+    ready_fds: list[int],
+    action_name: str,
+) -> PrivleapCommClientStdinMsg | bool:
     """
-    Checks if the message from the client is a TERMINATE message, and logs an
-    error if not.
-
-    May be called only by comm threads.
+    Checks if the client has sent a message, and does preliminary handling.
+    Returns an STDIN message if one is available, True if a TERMINATE message
+    was received or the message type cannot be recognized and the caller
+    should terminate, False if nothing was received.
     """
 
     assert comm_session.user_uid is not None
-
-    try:
-        comm_msg: PrivleapMsg = comm_session.get_msg()
-    except Exception as e:
-        logging.error(
-            "Could not get message from client run by account '%s'!",
-            uid_to_username(comm_session.user_uid),
-            exc_info=e,
-        )
-        return
-    if isinstance(comm_msg, PrivleapCommClientTerminateMsg):
-        logging.info(
-            "Action '%s' prematurely terminated by account '%s'",
-            action_name,
-            uid_to_username(comm_session.user_uid),
-        )
-        return
-    logging.error(
-        "Received invalid message type '%s' from client run by account '%s'!",
-        type(comm_msg).__name__,
-        uid_to_username(comm_session.user_uid),
-    )
-
-
-def check_early_action_terminate(
-    listen_socket_info: PrivleapdSocketInfo,
-    ready_fds: list[int],
-    comm_session: PrivleapSession,
-    action_name: str,
-) -> bool:
-    """
-    Checks if we should terminate the running action early. This can be
-    triggered by a client request or the destruction of a comm socket.
-    """
-
-    assert listen_socket_info.term_notify_read_pipe is not None
-    assert listen_socket_info.term_notify_write_pipe is not None
     assert comm_session.backend_socket is not None
 
-    if listen_socket_info.should_terminate:
-        return True
-
     if comm_session.backend_socket.fileno() in ready_fds:
-        ## The only message we expect the client may send at this point is
-        ## TERMINATE. If in the future other messages are supported (for
-        ## instance if stdin streaming is added), we will want to check for
-        ## those messages here.
-        assert_action_terminate(comm_session, action_name)
+        try:
+            comm_msg: PrivleapMsg = comm_session.get_msg()
+        except Exception as e:
+            logging.error(
+                "Could not get message from client run by account '%s'!",
+                uid_to_username(comm_session.user_uid),
+                exc_info=e,
+            )
+            return True
+        if isinstance(comm_msg, PrivleapCommClientTerminateMsg):
+            logging.info(
+                "Action '%s' prematurely terminated by account '%s'",
+                action_name,
+                uid_to_username(comm_session.user_uid),
+            )
+            return True
+        if isinstance(comm_msg, PrivleapCommClientStdinMsg):
+            return comm_msg
+        logging.error(
+            "Received invalid message type '%s' from client run by "
+            "account '%s'!",
+            type(comm_msg).__name__,
+            uid_to_username(comm_session.user_uid),
+        )
         return True
 
     return False
 
 
 ## Probably no good way to simplify this
-# pylint: disable=too-many-branches
-def send_action_results(
+# pylint: disable=too-many-branches, too-many-statements
+def monitor_action_ipc(
     comm_session: PrivleapSession,
-    action_name: str,
+    running_action: PrivleapAction,
     action_process: subprocess.Popen[bytes],
     listen_socket_info: PrivleapdSocketInfo,
 ) -> None:
     """
     Streams the stdout and stderr of the running action to the client, and sends
-    the exitcode once the action is finished running.
+    the exitcode once the action is finished running. If stdin streaming is
+    enabled for the action, also streams stdin from the client to the action.
 
     May be called only by comm threads.
     """
 
     assert comm_session.user_uid is not None
+    assert comm_session.backend_socket is not None
 
     assert action_process.stdout is not None
     assert action_process.stderr is not None
-    assert comm_session.backend_socket is not None
+    assert action_process.stdin is not None
+
+    assert running_action.action_name is not None
 
     epoll_obj: select.epoll = select.epoll()
     epoll_obj.register(comm_session.backend_socket.fileno(), select.EPOLLIN)
@@ -885,15 +878,38 @@ def send_action_results(
     try:
         stdout_done: bool = False
         stderr_done: bool = False
+        stdin_done: bool = not running_action.stream_stdin
+        stdin_buf: bytes = b""
 
-        while not stdout_done or not stderr_done:
+        while not stdout_done or not stderr_done or not stdin_done:
             ready_fds: list[int] = [x[0] for x in epoll_obj.poll()]
 
             while True:
-                if check_early_action_terminate(
-                    listen_socket_info, ready_fds, comm_session, action_name
-                ):
+                if listen_socket_info.should_terminate:
                     return
+
+                ipc_check_rslt: PrivleapCommClientStdinMsg | bool = (
+                    check_client_ipc_msg(
+                        comm_session, ready_fds, running_action.action_name
+                    )
+                )
+                if ipc_check_rslt is True:
+                    ## Termination or unknown message received, bail.
+                    return
+                if (
+                    isinstance(ipc_check_rslt, PrivleapCommClientStdinMsg)
+                    and not stdin_done
+                ):
+                    stdin_buf += ipc_check_rslt.stdin_bytes
+                    ready_fds.remove(comm_session.backend_socket.fileno())
+
+                ## Note that we do not error out if an STDIN message is sent
+                ## to an action that does not have StreamStdin=true set.
+                ## leaprun doesn't know if an action supports stdin streaming
+                ## or not, and we don't want an action to accidentally
+                ## terminate if the user accidentally types in a terminal
+                ## window where an action is running. STDIN messages are
+                ## silently ignored instead.
 
                 stdout_buf: bytes | None = None
                 stderr_buf: bytes | None = None
@@ -902,6 +918,18 @@ def send_action_results(
                     stdout_buf = action_process.stdout.read(1024)
                 if not stderr_done:
                     stderr_buf = action_process.stderr.read(1024)
+                if not stdin_done and stdin_buf != b"":
+                    try:
+                        action_process.stdin.write(stdin_buf)
+                        action_process.stdin.flush()
+                        stdin_buf = b""
+                    except BlockingIOError as e:
+                        if e.characters_written > 0:
+                            stdin_buf = stdin_buf[e.characters_written :]
+                    except OSError:
+                        ## Action probably closed stdin or terminated.
+                        stdin_done = True
+                        stdin_buf = b""
 
                 if stdout_buf == b"":
                     stdout_done = True
@@ -923,8 +951,17 @@ def send_action_results(
                     ):
                         return
 
-                if (stdout_buf is None or stdout_done) and (
-                    stderr_buf is None or stderr_done
+                if action_process.poll() is not None:
+                    ## Action has terminated. stdout_done and stderr_done will
+                    ## be set once the subprocess object's buffers have been
+                    ## drained, so we only need to set stdin_done here.
+                    stdin_done = True
+
+                # pylint: disable=too-many-boolean-expressions
+                if (
+                    (stdout_buf is None or stdout_done)
+                    and (stderr_buf is None or stderr_done)
+                    and (stdin_buf == b"" or stdin_done)
                 ):
                     break
 
@@ -939,7 +976,7 @@ def send_action_results(
         ## Process is done, send the exit code and clean up
         logging.info(
             "Action '%s' requested by account '%s' completed",
-            action_name,
+            running_action.action_name,
             uid_to_username(comm_session.user_uid),
         )
 
@@ -1014,7 +1051,7 @@ def handle_signal_message(
 
     The control thread may signal to this comm thread to terminate the
     session. The termination flag is checked both in this function and in
-    send_action_results() so this request can be obeyed.
+    monitor_action_ipc() so this request can be obeyed.
 
     May only be called by comm threads.
     """
@@ -1075,12 +1112,11 @@ def handle_signal_message(
 
     ## We don't bail out if this message send fails, since we still need to
     ## monitor and manage the child process, which is part of what
-    ## send_action_results() does.
+    ## monitor_action_ipc() does.
     send_msg_safe(comm_session, PrivleapCommServerTriggerMsg())
-    assert desired_action.action_name is not None
-    send_action_results(
+    monitor_action_ipc(
         comm_session,
-        desired_action.action_name,
+        desired_action,
         action_process,
         listen_socket_info,
     )
@@ -1128,7 +1164,8 @@ def handle_access_check_message(
 
     if auth_signal_name_list_len > 0:
         send_msg_safe(
-            comm_session, PrivleapCommServerAuthorizedMsg(auth_signal_name_list)
+            comm_session,
+            PrivleapCommServerAuthorizedMsg(auth_signal_name_list),
         )
 
     send_msg_safe(comm_session, PrivleapCommServerAccessCheckResultsEndMsg())
@@ -1252,7 +1289,9 @@ def verify_not_running_twice() -> None:
     if not PrivleapdGlobal.pid_file_path.exists():
         return
 
-    with open(PrivleapdGlobal.pid_file_path, "r", encoding="utf-8") as pid_file:
+    with open(
+        PrivleapdGlobal.pid_file_path, "r", encoding="utf-8"
+    ) as pid_file:
         old_pid_str: str = pid_file.read().strip()
         try:
             old_pid: int = int(old_pid_str)
@@ -1510,7 +1549,9 @@ def parse_config_files() -> bool:
                 return False
         except Exception as e:
             logging.error(
-                "Failed to load config file '%s'!", str(config_file), exc_info=e
+                "Failed to load config file '%s'!",
+                str(config_file),
+                exc_info=e,
             )
             return False
     PrivleapdGlobal.action_list = temp_action_list

@@ -747,7 +747,9 @@ User=privleaptestthree
         b"Comm socket does not exist for account '12345'.\n"
     )
     apt_socket_created: bytes = b"Comm socket created for account '_apt'.\n"
-    apt_socket_destroyed: bytes = b"Comm socket destroyed for account '_apt'.\n"
+    apt_socket_destroyed: bytes = (
+        b"Comm socket destroyed for account '_apt'.\n"
+    )
     privleaptestone_socket_created: bytes = (
         b"Comm socket created for account 'privleaptestone'.\n"
     )
@@ -1206,7 +1208,7 @@ User=privleaptestthree
     send_invalid_bash_signal_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-invalid-bash' "
         + "for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-invalid-bash' requested "
+        "monitor_action_ipc: INFO: Action 'test-act-invalid-bash' requested "
         + "by account 'privleaptestone' completed\n",
     ]
     send_valid_signal_and_bail_lines: list[str] = [
@@ -1432,13 +1434,13 @@ User=privleaptestthree
     test_act_added1_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-added1' "
         + "for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-added1' requested "
+        "monitor_action_ipc: INFO: Action 'test-act-added1' requested "
         + "by account 'privleaptestone' completed\n",
     ]
     test_act_added2_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-added2' "
         + "for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-added2' requested "
+        "monitor_action_ipc: INFO: Action 'test-act-added2' requested "
         + "by account 'privleaptestone' completed\n",
     ]
     test_act_added1_failure_lines: list[str] = [
@@ -1454,7 +1456,7 @@ User=privleaptestthree
     test_act_userpermit_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-userpermit' "
         + "for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-userpermit' requested "
+        "monitor_action_ipc: INFO: Action 'test-act-userpermit' requested "
         + "by account 'privleaptestone' completed\n",
     ]
     config_reload_failure_lines: list[str] = [
@@ -1493,10 +1495,10 @@ User=privleaptestthree
     leaprun_terminate_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-noreturn' "
         + "for account 'privleaptestone'\n",
-        "assert_action_terminate: INFO: Action 'test-act-noreturn' "
+        "check_client_ipc_msg: INFO: Action 'test-act-noreturn' "
         + "prematurely terminated by account "
         + "'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-noreturn' requested by "
+        "monitor_action_ipc: INFO: Action 'test-act-noreturn' requested by "
         + "account 'privleaptestone' completed\n",
     ]
     terminate_sent_first_lines: list[str] = [
@@ -1507,7 +1509,7 @@ User=privleaptestthree
     test_act_privleap_grouppermit_privleaptesttwo_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action "
         + "'test-act-privleap-grouppermit' for account 'privleaptesttwo'\n",
-        "send_action_results: INFO: Action 'test-act-privleap-grouppermit' "
+        "monitor_action_ipc: INFO: Action 'test-act-privleap-grouppermit' "
         + "requested by account 'privleaptesttwo' completed\n",
     ]
     test_act_privleap_grouppermit_privleaptesttwo_kick_lines: list[str] = [
@@ -1555,7 +1557,7 @@ User=privleaptestthree
             + "'test-act-anyone'",
             "handle_signal_message: INFO: Triggered action 'test-act-anyone' "
             + "for account 'XXX_USERNAME_XXX'",
-            "send_action_results: INFO: Action 'test-act-anyone' requested "
+            "monitor_action_ipc: INFO: Action 'test-act-anyone' requested "
             + "by account 'XXX_USERNAME_XXX' completed",
         ]
     )
@@ -1575,12 +1577,12 @@ User=privleaptestthree
     test_act_system_local_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action "
         + "'test-act-system-local' for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-system-local' "
+        "monitor_action_ipc: INFO: Action 'test-act-system-local' "
         + "requested by account 'privleaptestone' completed\n",
     ]
     test_act_deploy_local_success_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action "
         + "'test-act-deploy-local' for account 'privleaptestone'\n",
-        "send_action_results: INFO: Action 'test-act-deploy-local' "
+        "monitor_action_ipc: INFO: Action 'test-act-deploy-local' "
         + "requested by account 'privleaptestone' completed\n",
     ]

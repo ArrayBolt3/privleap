@@ -132,7 +132,6 @@ try:
     #   consider-using-with: Not necessary here, and likely not useful.
     run_process = subprocess.Popen(
         command_arr,
-        stdin=subprocess.DEVNULL,
         user=target_user_uid,
         group=target_group_gid,
         extra_groups=[],
