@@ -679,10 +679,10 @@ def run_action(
     assert action_process.stderr is not None
     os.set_blocking(action_process.stdout.fileno(), False)
     os.set_blocking(action_process.stderr.fileno(), False)
-    if not desired_action.stream_stdin:
-        action_process.stdin.close()
-    else:
+    if desired_action.stream_stdin:
         os.set_blocking(action_process.stdin.fileno(), False)
+    else:
+        action_process.stdin.close()
     return action_process
 
 
@@ -824,7 +824,8 @@ def check_client_ipc_msg(
             )
             return True
         if isinstance(
-            comm_msg, (PrivleapCommClientStdinMsg, PrivleapCommClientStdinEndMsg)
+            comm_msg,
+            (PrivleapCommClientStdinMsg, PrivleapCommClientStdinEndMsg),
         ):
             return comm_msg
         logging.error(
@@ -905,10 +906,12 @@ def monitor_action_ipc(
                 stdin_blocked = False
                 epoll_obj.unregister(stdin_fileno)
 
-            ipc_check_rslt: PrivleapCommClientStdinMsg | PrivleapCommClientStdinEndMsg | bool = (
-                check_client_ipc_msg(
-                    comm_session, ready_fds, running_action.action_name
-                )
+            ipc_check_rslt: (
+                PrivleapCommClientStdinMsg
+                | PrivleapCommClientStdinEndMsg
+                | bool
+            ) = check_client_ipc_msg(
+                comm_session, ready_fds, running_action.action_name
             )
             if ipc_check_rslt is True:
                 ## Termination or unknown message received, bail.
@@ -922,8 +925,7 @@ def monitor_action_ipc(
                         running_action.action_name,
                     )
                     return
-                if not stdin_done:
-                    stdin_end_received = True
+                stdin_end_received = True
             elif isinstance(ipc_check_rslt, PrivleapCommClientStdinMsg):
                 if stdin_end_received:
                     logging.error(
@@ -939,10 +941,9 @@ def monitor_action_ipc(
             ## Note that we do not error out if an STDIN message is sent
             ## to an action that does not have StreamStdin=true set.
             ## leaprun doesn't know if an action supports stdin streaming
-            ## or not, and we don't want an action to accidentally
-            ## terminate if the user accidentally types in a terminal
-            ## window where an action is running. STDIN messages are
-            ## silently ignored instead.
+            ## or not, and we don't want an action to terminate if the user
+            ## accidentally types in a terminal window where an action is
+            ## running. STDIN messages are silently ignored instead.
 
             stdout_buf: bytes | None = None
             stderr_buf: bytes | None = None
@@ -988,9 +989,9 @@ def monitor_action_ipc(
                     return
 
             if stdin_buf == b"" and stdin_end_received:
-                assert stdin_fileno is not None
                 stdin_done = True
                 if stdin_blocked:
+                    assert stdin_fileno is not None
                     stdin_blocked = False
                     epoll_obj.unregister(stdin_fileno)
                 action_process.stdin.close()
@@ -998,7 +999,8 @@ def monitor_action_ipc(
             if action_process.poll() is not None:
                 ## Action has terminated. stdout_done and stderr_done will
                 ## be set once the subprocess object's buffers have been
-                ## drained, so we only need to set stdin_done here.
+                ## drained, so we don't need to set stdout_done or stderr_done
+                ## here.
                 stdin_done = True
                 if stdin_blocked:
                     assert stdin_fileno is not None

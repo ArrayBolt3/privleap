@@ -319,12 +319,18 @@ def monitor_action_ipc() -> NoReturn:
             ## processing_trigger is first set to True.
             assert stdin_fileno is not None
             try:
+                ## Note that we intentionally do not buffer stdin here. Blocks
+                ## are be sent in their entirety to privleapd as they are
+                ## received.
                 stdin_buf = sys.stdin.buffer.read(1024)
                 if stdin_buf == b"":
+                    ## stdin closed or EOF received from tty.
                     epoll_obj.unregister(stdin_fileno)
                     send_stdin_end()
-                read_input = True
+                else:
+                    read_input = True
             except OSError:
+                ## stdin closed?
                 epoll_obj.unregister(stdin_fileno)
                 send_stdin_end()
 

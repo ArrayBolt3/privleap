@@ -624,6 +624,35 @@ AuthorizedUsers=privleaptestone
 Command=echo 'test-act-anyone'
 AuthorizedUsers=privleaptestone,privleaptesttwo,privleaptestthree,privleaptestfour,privleaptestfive,privleaptestsix,privleaptestseven,privleaptesteight,privleaptestnine,privleaptestten
 
+[action:test-cat-root]
+Command=cat
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-cat-root-nostdin]
+Command=timeout 2 cat
+AuthorizedUsers=privleaptestone
+
+[action:test-cat-root-slow]
+Command=sleep 2 && cat
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-cat-root-partial]
+Command=timeout 1 cat; exec 0>&-; sleep 1
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-ignore-stdin]
+Command=sleeep 1 && echo 'test-ignore-stdin'
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-flood]
+Command=openssl enc -chacha20 -pass pass:"test-flood" -nosalt </dev/zero 2>/dev/null | head -c262144
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
 [expected-disallowed-users]
 User=irc
 User=news

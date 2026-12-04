@@ -29,12 +29,14 @@ import pwd
 from threading import Thread
 import re
 from pathlib import Path
-from typing import NoReturn, Tuple
+from typing import NoReturn, Tuple, IO
 from collections.abc import Callable
 
 from privleap.privleap import (
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinEndMsg,
+    PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommServerAccessCheckResultsEndMsg,
     PrivleapCommServerAuthorizedMsg,
@@ -1651,6 +1653,117 @@ def leaprun_result_exitcode_before_trigger_test(bogus: str) -> bool:
     return True
 
 
+def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
+    """
+    Tests that leaprun sets its stdin file descriptor as non-blocking while it
+    runs, then sets it back to blocking when exiting.
+    """
+
+    if bogus != "":
+        return False
+    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
+        "privleaptestone"
+    )
+    read_fd: int
+    write_fd: int
+    read_fd, write_fd = os.pipe()
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "cat-root",
+        ],
+        stdout=subprocess.PIPE,
+        stdin=read_fd,
+    ) as leaprun_proc:
+        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
+        return_msg: PrivleapMsg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
+            logging.error("Did not get a 'SIGNAL' message from leaprun!")
+            return False
+        if not return_msg.signal_name == "cat-root":
+            logging.error(
+                "Unexpected signal action '%s' from leaprun!",
+                return_msg.signal_name,
+            )
+            return False
+        comm_session.send_msg(PrivleapCommServerTriggerMsg())
+        stdin_file: IO[bytes] = os.fdopen(write_fd, "wb")
+        stdin_file.write(b"abc\n")
+        return_msg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientStdinMsg):
+            logging.error("Did not get an 'STDIN' message from leaprun!")
+            return False
+        if not return_msg.stdin_bytes == b"abc\n":
+            logging.error("Incorrect 'STDIN' message from leaprun!")
+            return False
+        if os.get_blocking(read_fd):
+            logging.error(
+                "leaprun did not set its stdin to non-blocking mode!"
+            )
+            return False
+        comm_session.send_msg(PrivleapCommServerResultExitcodeMsg(0))
+        if leaprun_proc.wait() != 0:
+            logging.error("leaprun errored out during shutdown!")
+            return False
+        if not os.get_blocking(read_fd):
+            logging.error(
+                "leaprun did not set its stdin to blocking during exit!"
+            )
+            return False
+    return True
+
+
+def leaprun_stdin_devnull_test(bogus: str) -> bool:
+    """
+    Tests that leaprun sends an STDIN_DONE message after receiving a TRIGGER
+    message when stdin is /dev/null.
+    """
+
+    if bogus != "":
+        return False
+    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
+        "privleaptestone"
+    )
+
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "cat-root",
+        ],
+        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+    ) as leaprun_proc:
+        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
+        return_msg: PrivleapMsg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
+            logging.error("Did not get a 'SIGNAL' message from leaprun!")
+            return False
+        if not return_msg.signal_name == "cat-root":
+            logging.error(
+                "Unexpected signal action '%s' from leaprun!",
+                return_msg.signal_name,
+            )
+            return False
+        comm_session.send_msg(PrivleapCommServerTriggerMsg())
+        return_msg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientStdinEndMsg):
+            logging.error("Did not get an 'STDIN_END' message from leaprun!")
+            return False
+        comm_session.send_msg(PrivleapCommServerResultExitcodeMsg(0))
+        if leaprun_proc.wait() != 0:
+            logging.error("leaprun errored out during shutdown!")
+            return False
+    return True
+
+
 def leaprun_filter_env_var_test_stdout(
     stdout_data: bytes, is_stdout: bool
 ) -> bytes:
@@ -2509,13 +2622,13 @@ def run_leaprun_tests() -> None:
     leaprun_assert_function(
         leaprun_unauth_after_trigger_test,
         "",
-        "leaprun unauth after trigger test",
+        "Leaprun unauth after trigger test",
     )
     ## ---
     leaprun_assert_function(
         leaprun_auth_during_exec_test,
         "",
-        "leaprun auth during exec test",
+        "Leaprun auth during exec test",
     )
     ## ---
     leaprun_assert_function(
@@ -2575,6 +2688,21 @@ def run_leaprun_tests() -> None:
         "",
         "Leaprun result exitcode before trigger test",
     )
+    ## ---
+    leaprun_assert_function(
+        leaprun_stdin_nonblocking_test,
+        "",
+        "Leaprun stdin non-blocking test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_stdin_devnull_test,
+        "",
+        "Leaprun stdin /dev/null test",
+    )
+    ## ---
+    start_privleapd_subprocess([])
+    ## TODO: Put function tests that benefit from a running privleapd here.
     ## ---
 
     logging.info(
@@ -4206,7 +4334,6 @@ def run_privleapd_tests() -> None:
     )
 
     ## ---
-    start_privleapd_subprocess([])
     privleapd_assert_function(
         privleapd_check_persistent_users_test,
         "",
