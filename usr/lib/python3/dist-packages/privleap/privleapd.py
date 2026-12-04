@@ -32,6 +32,7 @@ from .privleap import (
     PrivleapAction,
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinEndMsg,
     PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
@@ -671,16 +672,17 @@ def run_action(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
+        bufsize=0,
     )
     assert action_process.stdin is not None
     assert action_process.stdout is not None
     assert action_process.stderr is not None
     os.set_blocking(action_process.stdout.fileno(), False)
     os.set_blocking(action_process.stderr.fileno(), False)
-    if not desired_action.stream_stdin:
-        action_process.stdin.close()
-    else:
+    if desired_action.stream_stdin:
         os.set_blocking(action_process.stdin.fileno(), False)
+    else:
+        action_process.stdin.close()
     return action_process
 
 
@@ -793,12 +795,12 @@ def check_client_ipc_msg(
     comm_session: PrivleapSession,
     ready_fds: list[int],
     action_name: str,
-) -> PrivleapCommClientStdinMsg | bool:
+) -> PrivleapCommClientStdinMsg | PrivleapCommClientStdinEndMsg | bool:
     """
     Checks if the client has sent a message, and does preliminary handling.
-    Returns an STDIN message if one is available, True if a TERMINATE message
-    was received or the message type cannot be recognized and the caller
-    should terminate, False if nothing was received.
+    Returns an STDIN or STDIN_END message if one is available, True if a
+    TERMINATE message was received or the message type cannot be recognized
+    and the caller should terminate, False if nothing was received.
     """
 
     assert comm_session.user_uid is not None
@@ -821,7 +823,10 @@ def check_client_ipc_msg(
                 uid_to_username(comm_session.user_uid),
             )
             return True
-        if isinstance(comm_msg, PrivleapCommClientStdinMsg):
+        if isinstance(
+            comm_msg,
+            (PrivleapCommClientStdinMsg, PrivleapCommClientStdinEndMsg),
+        ):
             return comm_msg
         logging.error(
             "Received invalid message type '%s' from client run by "
@@ -835,7 +840,7 @@ def check_client_ipc_msg(
 
 
 ## Probably no good way to simplify this
-# pylint: disable=too-many-branches, too-many-statements
+# pylint: disable=too-many-branches, too-many-statements, too-many-locals
 def monitor_action_ipc(
     comm_session: PrivleapSession,
     running_action: PrivleapAction,
@@ -859,10 +864,17 @@ def monitor_action_ipc(
 
     assert running_action.action_name is not None
 
+    socket_fileno: int = comm_session.backend_socket.fileno()
+    stdout_fileno: int = action_process.stdout.fileno()
+    stderr_fileno: int = action_process.stderr.fileno()
+    stdin_fileno: int | None = (
+        action_process.stdin.fileno() if running_action.stream_stdin else None
+    )
+
     epoll_obj: select.epoll = select.epoll()
-    epoll_obj.register(comm_session.backend_socket.fileno(), select.EPOLLIN)
-    epoll_obj.register(action_process.stdout.fileno(), select.EPOLLIN)
-    epoll_obj.register(action_process.stderr.fileno(), select.EPOLLIN)
+    epoll_obj.register(socket_fileno, select.EPOLLIN)
+    epoll_obj.register(stdout_fileno, select.EPOLLIN)
+    epoll_obj.register(stderr_fileno, select.EPOLLIN)
 
     ## Comm threads that are currently streaming stdio from a process to a
     ## client may be stuck waiting for the process to write something to stdout
@@ -880,90 +892,121 @@ def monitor_action_ipc(
         stderr_done: bool = False
         stdin_done: bool = not running_action.stream_stdin
         stdin_buf: bytes = b""
+        stdin_blocked: bool = False
+        stdin_end_received: bool = False
 
         while not stdout_done or not stderr_done or not stdin_done:
             ready_fds: list[int] = [x[0] for x in epoll_obj.poll()]
 
-            while True:
-                if listen_socket_info.should_terminate:
-                    return
+            if listen_socket_info.should_terminate:
+                return
 
-                ipc_check_rslt: PrivleapCommClientStdinMsg | bool = (
-                    check_client_ipc_msg(
-                        comm_session, ready_fds, running_action.action_name
+            if stdin_fileno in ready_fds:
+                assert stdin_fileno is not None
+                stdin_blocked = False
+                epoll_obj.unregister(stdin_fileno)
+
+            ipc_check_rslt: (
+                PrivleapCommClientStdinMsg
+                | PrivleapCommClientStdinEndMsg
+                | bool
+            ) = check_client_ipc_msg(
+                comm_session, ready_fds, running_action.action_name
+            )
+            if ipc_check_rslt is True:
+                ## Termination or unknown message received, bail.
+                return
+            if isinstance(ipc_check_rslt, PrivleapCommClientStdinEndMsg):
+                if stdin_end_received:
+                    logging.error(
+                        "Second STDIN_END message received from account '%s' "
+                        "while running action '%s'!",
+                        uid_to_username(comm_session.user_uid),
+                        running_action.action_name,
                     )
-                )
-                if ipc_check_rslt is True:
-                    ## Termination or unknown message received, bail.
                     return
-                if (
-                    isinstance(ipc_check_rslt, PrivleapCommClientStdinMsg)
-                    and not stdin_done
-                ):
+                stdin_end_received = True
+            elif isinstance(ipc_check_rslt, PrivleapCommClientStdinMsg):
+                if stdin_end_received:
+                    logging.error(
+                        "STDIN message received from account '%s' while "
+                        "running action '%s' after STDIN_END was received!",
+                        uid_to_username(comm_session.user_uid),
+                        running_action.action_name,
+                    )
+                    return
+                if not stdin_done:
                     stdin_buf += ipc_check_rslt.stdin_bytes
-                    ready_fds.remove(comm_session.backend_socket.fileno())
 
-                ## Note that we do not error out if an STDIN message is sent
-                ## to an action that does not have StreamStdin=true set.
-                ## leaprun doesn't know if an action supports stdin streaming
-                ## or not, and we don't want an action to accidentally
-                ## terminate if the user accidentally types in a terminal
-                ## window where an action is running. STDIN messages are
-                ## silently ignored instead.
+            ## Note that we do not error out if an STDIN message is sent
+            ## to an action that does not have StreamStdin=true set.
+            ## leaprun doesn't know if an action supports stdin streaming
+            ## or not, and we don't want an action to terminate if the user
+            ## accidentally types in a terminal window where an action is
+            ## running. STDIN messages are silently ignored instead.
 
-                stdout_buf: bytes | None = None
-                stderr_buf: bytes | None = None
+            stdout_buf: bytes | None = None
+            stderr_buf: bytes | None = None
 
-                if not stdout_done:
-                    stdout_buf = action_process.stdout.read(1024)
-                if not stderr_done:
-                    stderr_buf = action_process.stderr.read(1024)
-                if not stdin_done and stdin_buf != b"":
-                    try:
-                        action_process.stdin.write(stdin_buf)
-                        action_process.stdin.flush()
-                        stdin_buf = b""
-                    except BlockingIOError as e:
-                        if e.characters_written > 0:
-                            stdin_buf = stdin_buf[e.characters_written :]
-                    except OSError:
-                        ## Action probably closed stdin or terminated.
-                        stdin_done = True
-                        stdin_buf = b""
-
-                if stdout_buf == b"":
-                    stdout_done = True
-                    epoll_obj.unregister(action_process.stdout.fileno())
-                elif stdout_buf is not None:
-                    if not send_msg_safe(
-                        comm_session,
-                        PrivleapCommServerResultStdoutMsg(stdout_buf),
-                    ):
-                        return
-
-                if stderr_buf == b"":
-                    stderr_done = True
-                    epoll_obj.unregister(action_process.stderr.fileno())
-                elif stderr_buf is not None:
-                    if not send_msg_safe(
-                        comm_session,
-                        PrivleapCommServerResultStderrMsg(stderr_buf),
-                    ):
-                        return
-
-                if action_process.poll() is not None:
-                    ## Action has terminated. stdout_done and stderr_done will
-                    ## be set once the subprocess object's buffers have been
-                    ## drained, so we only need to set stdin_done here.
+            if stdout_fileno in ready_fds and not stdout_done:
+                stdout_buf = action_process.stdout.read(1024)
+            if stderr_fileno in ready_fds and not stderr_done:
+                stderr_buf = action_process.stderr.read(1024)
+            if not stdin_blocked and not stdin_done and stdin_buf != b"":
+                assert stdin_fileno is not None
+                try:
+                    action_process.stdin.write(stdin_buf)
+                    action_process.stdin.flush()
+                    stdin_buf = b""
+                except BlockingIOError as e:
+                    if e.characters_written > 0:
+                        stdin_buf = stdin_buf[e.characters_written :]
+                    stdin_blocked = True
+                    epoll_obj.register(stdin_fileno, select.EPOLLOUT)
+                except OSError:
+                    ## Action probably closed stdin or terminated.
                     stdin_done = True
+                    stdin_buf = b""
 
-                # pylint: disable=too-many-boolean-expressions
-                if (
-                    (stdout_buf is None or stdout_done)
-                    and (stderr_buf is None or stderr_done)
-                    and (stdin_buf == b"" or stdin_done)
+            if stdout_buf == b"":
+                stdout_done = True
+                epoll_obj.unregister(stdout_fileno)
+            elif stdout_buf is not None:
+                if not send_msg_safe(
+                    comm_session,
+                    PrivleapCommServerResultStdoutMsg(stdout_buf),
                 ):
-                    break
+                    return
+
+            if stderr_buf == b"":
+                stderr_done = True
+                epoll_obj.unregister(stderr_fileno)
+            elif stderr_buf is not None:
+                if not send_msg_safe(
+                    comm_session,
+                    PrivleapCommServerResultStderrMsg(stderr_buf),
+                ):
+                    return
+
+            if stdin_buf == b"" and stdin_end_received:
+                stdin_done = True
+                if stdin_blocked:
+                    assert stdin_fileno is not None
+                    stdin_blocked = False
+                    epoll_obj.unregister(stdin_fileno)
+                action_process.stdin.close()
+
+            if action_process.poll() is not None:
+                ## Action has terminated. stdout_done and stderr_done will
+                ## be set once the subprocess object's buffers have been
+                ## drained, so we don't need to set stdout_done or stderr_done
+                ## here.
+                stdin_done = True
+                if stdin_blocked:
+                    assert stdin_fileno is not None
+                    stdin_blocked = False
+                    epoll_obj.unregister(stdin_fileno)
+                stdin_buf = b""
 
         action_process.wait()
 
