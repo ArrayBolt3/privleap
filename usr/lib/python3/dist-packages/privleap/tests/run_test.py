@@ -25,6 +25,7 @@ import socket
 import time
 import signal
 import select
+import termios
 import pwd
 import pty
 from threading import Thread
@@ -1789,6 +1790,26 @@ def leaprun_stdin_end_test(mode: str) -> bool:
     return True
 
 
+def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
+    """
+    Reads one newline-terminated line from a pty master using a bounded select
+    loop, normalizing CRNL to NL. Returns whatever was read if no complete line
+    arrives within the timeout, so a stalled read fails the caller's assertion
+    instead of blocking forever on a non-blocking master fd.
+    """
+
+    read_buf: bytes = b""
+    deadline: float = time.monotonic() + timeout
+    while b"\n" not in read_buf and time.monotonic() < deadline:
+        ready_list: list[int] = select.select([master_fd], [], [], 0.2)[0]
+        if master_fd in ready_list:
+            try:
+                read_buf += os.read(master_fd, 4096)
+            except BlockingIOError:
+                pass
+    return read_buf.replace(b"\r\n", b"\n")
+
+
 def leaprun_pty_terminator_test(bogus: str) -> bool:
     """
     Test if a Ctrl+D sent to leaprun over a pty is interpreted by leaprun as
@@ -1801,6 +1822,12 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
     master_pty: int
     slave_pty: int
     master_pty, slave_pty = pty.openpty()
+    ## Disable terminal echo so bytes written to the master are not echoed back
+    ## and mixed with leaprun's own stdout. Canonical mode is kept so the Ctrl+D
+    ## sent below is interpreted as EOF.
+    pty_attrs: list[Any] = termios.tcgetattr(slave_pty)
+    pty_attrs[3] &= ~termios.ECHO
+    termios.tcsetattr(slave_pty, termios.TCSANOW, pty_attrs)
     # pylint: disable=consider-using-with
     master_pty_file: IO[bytes] = os.fdopen(master_pty, "r+b", buffering=0)
 
@@ -1835,15 +1862,6 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         os.set_blocking(master_pty, False)
         master_pty_file.write(b"abc\n")
         master_pty_file.flush()
-        ## FIXME: This tests deadlocks at the line below. Based on extensive
-        ## debugging, it appears the "abc\n" written above is not triggering
-        ## leaprun's epoll to notice any change, potentially because the text
-        ## isn't making it to leaprun at all. However, text leaprun writes to
-        ## the slave pty can be read by the parent. Figure out why this is
-        ## happening and fix it.
-        ##
-        ## FIXME: Deal with echoed lines and carriage returns when working
-        ## with ptys.
         return_msg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientStdinMsg):
             logging.error("Did not get an 'STDIN' message from leaprun!")
@@ -1852,7 +1870,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
             logging.error("Incorrect 'STDIN' message from leaprun!")
             return False
         comm_session.send_msg(PrivleapCommServerResultStdoutMsg(b"abc\n"))
-        read_bytes: bytes = master_pty_file.readline()
+        read_bytes: bytes = read_pty_line(master_pty)
         if read_bytes != b"abc\n":
             logging.error("leaprun did not print stdout properly!")
             return False
