@@ -137,6 +137,7 @@ try:
         extra_groups=[],
         env=action_env,
         cwd=target_cwd,
+        bufsize=0,
     )
     run_process.wait()
     exit_code = run_process.returncode

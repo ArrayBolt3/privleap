@@ -356,18 +356,16 @@ class PrivleapCommClientStdinMsg(PrivleapMsg):
         ) + self.stdin_bytes
 
 
-class PrivleapCommClientStdinCloseMsg(PrivleapMsg):
+class PrivleapCommClientStdinEndMsg(PrivleapMsg):
     """
     Privleap message.
 
     Sent from client to server.
 
-    Indicates the client has reached end-of-file on its stdin. The server
-    closes the running action's stdin once buffered stdin is drained, so the
-    action observes EOF rather than blocking on a read forever.
+    Informs the server that no more stdin data will be sent.
     """
 
-    name = "STDIN_EOF"
+    name = "STDIN_END"
 
 
 class PrivleapCommServerTriggerMsg(PrivleapMsg):
@@ -645,7 +643,7 @@ class PrivleapSession:
     def __recv_msg(self) -> bytes:
         """
         Receives a low-level message from the backend socket. You should use
-          get_msg() if you want to get an actual PrivleapMsg object back.
+        get_msg() if you want to get an actual PrivleapMsg object back.
 
         DO NOT USE __recv_msg() ON THE SERVER! This is intentionally vulnerable
         to a denial-of-service attack where the remote process deliberately
@@ -956,8 +954,8 @@ class PrivleapSession:
             if msg_type_str == "STDIN":
                 assert blob is not None
                 return PrivleapCommClientStdinMsg(blob)
-            if msg_type_str == "STDIN_EOF":
-                return PrivleapCommClientStdinCloseMsg()
+            if msg_type_str == "STDIN_END":
+                return PrivleapCommClientStdinEndMsg()
             raise ValueError(
                 f"Invalid message type '{msg_type_str}' for socket"
             )
@@ -987,9 +985,12 @@ class PrivleapSession:
 
     def __send_msg(self, msg_obj: PrivleapMsg) -> None:
         """
-        Sends a message to the remote client or server. **This does not validate
-        that the message being sent is appropriate coming from the sender.**
-        You should use send_msg() instead.
+        Sends a message to the remote client or server. If self.is_server_side
+        is True, timeouts result in the connection being considered aborted,
+        otherwise timeouts are ignored.
+
+        **This does not validate that the message being sent is appropriate
+        coming from the sender.** You should use send_msg() instead.
         """
 
         assert self.backend_socket is not None
@@ -999,9 +1000,15 @@ class PrivleapSession:
         msg_payload: bytes = msg_len_bytes + msg_bytes
         msg_payload_sent: int = 0
         while msg_payload_sent < len(msg_payload):
-            msg_sent: int = self.backend_socket.send(
-                msg_payload[msg_payload_sent:]
-            )
+            try:
+                msg_sent: int = self.backend_socket.send(
+                    msg_payload[msg_payload_sent:]
+                )
+            except socket.timeout as e:
+                if self.is_server_side:
+                    raise ConnectionAbortedError("Connection locked up") from e
+                ## not self.is_server_side
+                continue
             if msg_sent == 0:
                 raise ConnectionAbortedError("Connection unexpectedly closed")
             msg_payload_sent += msg_sent
@@ -1055,7 +1062,7 @@ class PrivleapSession:
                 PrivleapCommClientAccessCheckMsg,
                 PrivleapCommClientTerminateMsg,
                 PrivleapCommClientStdinMsg,
-                PrivleapCommClientStdinCloseMsg,
+                PrivleapCommClientStdinEndMsg,
             ):
                 raise ValueError("Invalid message type for socket.")
 
@@ -1320,7 +1327,7 @@ class PrivleapCommon:
         "ACCESS_CHECK": (1, 63, False),
         "TERMINATE": (0, 0, False),
         "STDIN": (0, 0, True),
-        "STDIN_EOF": (0, 0, False),
+        "STDIN_END": (0, 0, False),
         "TRIGGER": (0, 0, False),
         "TRIGGER_ERROR": (0, 0, False),
         "RESULT_STDOUT": (0, 0, True),
