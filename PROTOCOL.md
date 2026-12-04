@@ -177,6 +177,10 @@ socket:
 * `STDIN` - Sends a block of data to the running action's stdin. Supports no
   arguments. Includes a binary blob. May only be sent after receiving a
   `TRIGGER` message at some prior point in the session.
+* `STDIN_END` - Informs `privleapd` that the client will not send any more
+  stdin data and that the running action's stdin should be closed. Supports no
+  arguments. Does not include a binary blob. May only be sent after receiving a
+  `TRIGGER` message at some prior point in the session.
 
 `privleapd` can send the following messages, which clients must be able to
 understand:
@@ -270,3 +274,12 @@ connection.
   also be used, but trying to forward PAM auth requests over a socket could be
   extremely difficult or impossible, so in practice this would probably end up
   bypassing PAM, which is potentially livable, but not ideal.
+* Some aspects of stdio streaming are incomplete (for instance the client is
+  not notified when the action closes any of its streams, and the client
+  cannot make the server close any of the action's streams except for stdin).
+  There has not been a need for these features yet, and some of them could
+  have security implications. For instance, if the client could close the
+  action's stdout or stderr stream, it could allow the client to crash an
+  action at an arbitrary point during its runtime, which might enable some
+  attacks. These are therefore omitted by design for now, but might be
+  implemented in the future should the need arise.

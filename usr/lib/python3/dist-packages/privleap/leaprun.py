@@ -17,12 +17,13 @@ import pwd
 import signal
 import time
 from pathlib import Path
-from typing import cast, Union, NoReturn, Tuple
+from typing import cast, Union, NoReturn
 from types import FrameType
 
 from .privleap import (
     PrivleapCommClientAccessCheckMsg,
     PrivleapCommClientSignalMsg,
+    PrivleapCommClientStdinEndMsg,
     PrivleapCommClientStdinMsg,
     PrivleapCommClientTerminateMsg,
     PrivleapCommon,
@@ -67,6 +68,8 @@ def cleanup_and_exit(exit_code: int) -> NoReturn:
 
     if LeaprunGlobal.comm_session is not None:
         LeaprunGlobal.comm_session.close_session()
+    if sys.stdin is not None:
+        os.set_blocking(sys.stdin.fileno(), True)
     sys.exit(exit_code)
 
 
@@ -245,11 +248,24 @@ def check_terminate_session() -> None:
             generic_error("Could not send terminate message to privleapd!")
 
 
+def send_stdin_end() -> None:
+    """
+    Attempts to send an STDIN_END message to the server.
+    """
+
+    assert LeaprunGlobal.comm_session is not None
+
+    try:
+        LeaprunGlobal.comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    except Exception:
+        generic_error("Could not send STDIN_END message to privleapd!")
+
+
 ## Splitting this up would reduce readability.
 # pylint: disable=too-many-branches, too-many-statements
-def handle_response() -> NoReturn:
+def monitor_action_ipc() -> NoReturn:
     """
-    Handles the signal response from the server.
+    Does stdio streaming and response handling for the action.
     """
 
     ## This variable changes the behavior of the signal handler so that we
@@ -265,26 +281,24 @@ def handle_response() -> NoReturn:
     auth_signal_list: list[str] = []
     stdin_buf: bytes = b""
     socket_fileno: int = LeaprunGlobal.comm_session.backend_socket.fileno()
-    stdin_fileno: int = sys.stdin.fileno()
-    stdin_closed: bool = False
-    select_fd_list: list[int] = [socket_fileno, stdin_fileno]
+    stdin_fileno: int | None = (
+        sys.stdin.fileno() if sys.stdin is not None else None
+    )
 
-    os.set_blocking(stdin_fileno, False)
+    if stdin_fileno is not None:
+        os.set_blocking(stdin_fileno, False)
+
+    epoll_obj: select.epoll = select.epoll()
+    epoll_obj.register(socket_fileno, select.EPOLLIN)
 
     while True:
         check_terminate_session()
 
-        ## TODO: Use epoll here.
-        ready_streams: Tuple[list[int], list[int], list[int]] = select.select(
-            select_fd_list,
-            [],
-            [],
-            0.1,
-        )
+        ready_stream_list: list[int] = [x[0] for x in epoll_obj.poll(0.1)]
 
         read_input: bool = False
         comm_msg: PrivleapMsg | None = None
-        if socket_fileno in ready_streams[0]:
+        if socket_fileno in ready_stream_list:
             try:
                 comm_msg = LeaprunGlobal.comm_session.get_msg()
                 read_input = True
@@ -298,13 +312,22 @@ def handle_response() -> NoReturn:
                     generic_error(
                         "privleapd didn't return a valid message sequence!"
                     )
-        if stdin_fileno in ready_streams[0] and not stdin_closed:
+
+        if stdin_fileno in ready_stream_list:
+            ## We don't need to check if processing_trigger is True, because
+            ## stdin_fileno is only registered with epoll_obj when
+            ## processing_trigger is first set to True.
+            assert stdin_fileno is not None
             try:
-                stdin_buf += sys.stdin.buffer.read()
+                stdin_buf = sys.stdin.buffer.read(1024)
+                if stdin_buf == b"":
+                    epoll_obj.unregister(stdin_fileno)
+                    send_stdin_end()
                 read_input = True
             except OSError:
-                stdin_closed = True
-                select_fd_list.remove(stdin_fileno)
+                epoll_obj.unregister(stdin_fileno)
+                send_stdin_end()
+
         if not read_input:
             continue
 
@@ -322,8 +345,8 @@ def handle_response() -> NoReturn:
                     )
                 unauth_signal_list = comm_msg.signal_name_list
                 if not LeaprunGlobal.check_mode:
-                    ## When not running in auth mode, UNAUTHORIZED is the last
-                    ## message the server will send.
+                    ## When not running in check mode, UNAUTHORIZED is the
+                    ## last message the server will send.
                     print_auth_notice(auth_signal_list, unauth_signal_list)
                     cleanup_and_exit(1)
 
@@ -384,6 +407,16 @@ def handle_response() -> NoReturn:
                         + "in check mode!"
                     )
                 processing_trigger = True
+                ## Only now can we accept stdin and start streaming it to the
+                ## server.
+                if stdin_fileno is not None:
+                    try:
+                        epoll_obj.register(stdin_fileno, select.EPOLLIN)
+                    except Exception:
+                        ## stdin might be closed or provided by /dev/null.
+                        send_stdin_end()
+                else:
+                    send_stdin_end()
 
             elif isinstance(comm_msg, PrivleapCommServerResultStdoutMsg):
                 if not processing_trigger:
@@ -417,18 +450,13 @@ def handle_response() -> NoReturn:
                 unexpected_msg_error(comm_msg)
 
         if processing_trigger and stdin_buf != b"":
-            while stdin_buf != b"":
-                ## NOTE: This could be more efficient.
-                ## FIXME: When faced with an stdin flood, this ends up timing
-                ## out at the UNIX socket level while trying to send to
-                ## privleapd.
-                try:
-                    LeaprunGlobal.comm_session.send_msg(
-                        PrivleapCommClientStdinMsg(stdin_buf[:1024])
-                    )
-                    stdin_buf = stdin_buf[1024:]
-                except Exception:
-                    generic_error("Could not send stdin block to privleapd!")
+            try:
+                LeaprunGlobal.comm_session.send_msg(
+                    PrivleapCommClientStdinMsg(stdin_buf)
+                )
+                stdin_buf = b""
+            except Exception:
+                generic_error("Could not send stdin block to privleapd!")
 
 
 # pylint: disable=unused-argument
@@ -440,6 +468,8 @@ def signal_handler(sig: int, frame: FrameType | None) -> None:
     if LeaprunGlobal.in_response_handler:
         LeaprunGlobal.terminate_session = True
     else:
+        if sys.stdin is not None:
+            os.set_blocking(sys.stdin.fileno(), True)
         sys.exit(128)
 
 
@@ -500,7 +530,7 @@ def main() -> NoReturn:
     wait_for_comm_socket()
     start_comm_session()
     send_output_msg()
-    handle_response()
+    monitor_action_ipc()
 
 
 if __name__ == "__main__":
