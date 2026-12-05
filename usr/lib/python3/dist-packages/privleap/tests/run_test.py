@@ -1915,17 +1915,29 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         ## Tear the fake server down on every path (the rest of the suite does
         ## this inside its 'with' block; this test must too). Closing the comm
         ## session breaks leaprun's IPC so it exits even after an early return
-        ## from a failed assertion. Then reap it with a bounded wait, escalating
-        ## to kill, so this test -- the one guarding against a pty deadlock --
-        ## can itself never hang on leaprun.
+        ## from a failed assertion. comm_socket is bound before the try, so
+        ## release it and unlink its path even when no session was established
+        ## (else the next test cannot rebind). Then reap leaprun: a bounded
+        ## wait, escalating to SIGTERM (which sudo relays to leaprun, unlike the
+        ## SIGKILL of kill()), so this test -- the one guarding against a pty
+        ## deadlock -- can itself never hang on or orphan leaprun.
         if comm_session is not None:
             leaprun_helper_teardown_fake_server(
                 comm_session, comm_socket, "privleaptestone"
             )
+        else:
+            comm_socket.close()
+            os.unlink(
+                Path(
+                    PlTestGlobal.privleap_state_dir,
+                    "comm",
+                    str(pwd.getpwnam("privleaptestone").pw_uid),
+                )
+            )
         try:
             leaprun_proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            leaprun_proc.kill()
+            leaprun_proc.terminate()
             leaprun_proc.wait()
         master_pty_file.close()
     return True
