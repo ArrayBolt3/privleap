@@ -31,7 +31,7 @@ import pty
 from threading import Thread
 import re
 from pathlib import Path
-from typing import NoReturn, Tuple, IO, Any
+from typing import NoReturn, Tuple, IO, Any, Optional
 from collections.abc import Callable
 
 from privleap.privleap import (
@@ -1793,11 +1793,12 @@ def leaprun_stdin_end_test(mode: str) -> bool:
 def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
     """
     Reads one newline-terminated line from a pty master using a bounded select
-    loop, normalizing CRNL to NL. Returns the first line (through its newline),
-    or whatever was read so far if no complete line arrives within the timeout,
-    so a stalled read fails the caller's assertion instead of blocking forever
-    on a non-blocking master fd. Stops on EOF or a closed slave (the master
-    reports EIO / POLLHUP) rather than raising or busy-spinning.
+    loop, normalizing CRNL to NL. Reads a byte at a time so nothing past the
+    first newline is consumed (a later read still sees it). Returns whatever
+    was read so far if no complete line arrives within the timeout, so a
+    stalled read fails the caller's assertion instead of blocking forever on a
+    non-blocking master fd. Stops on EOF or a closed slave (the master reports
+    EIO / POLLHUP) rather than raising or busy-spinning.
     """
 
     read_buf: bytes = b""
@@ -1807,7 +1808,7 @@ def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
         if master_fd not in ready_list:
             continue
         try:
-            chunk: bytes = os.read(master_fd, 4096)
+            chunk: bytes = os.read(master_fd, 1)
         except BlockingIOError:
             continue
         except OSError:
@@ -1818,11 +1819,7 @@ def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
             ## EOF on the master.
             break
         read_buf += chunk
-    read_buf = read_buf.replace(b"\r\n", b"\n")
-    first_line: bytes
-    newline: bytes
-    first_line, newline, _ = read_buf.partition(b"\n")
-    return first_line + newline
+    return read_buf.replace(b"\r\n", b"\n")
 
 
 def leaprun_pty_terminator_test(bogus: str) -> bool:
@@ -1849,6 +1846,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
         "privleaptestone"
     )
+    comm_session: Optional[PrivleapSession] = None
     leaprun_proc: subprocess.Popen[bytes] = subprocess.Popen(
         [
             "sudo",
@@ -1862,8 +1860,11 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         stderr=slave_pty,
         stdin=slave_pty,
     )
+    ## Drop the parent's copy of the slave so only leaprun holds it; the master
+    ## then sees EOF when leaprun exits, and the fd does not leak.
+    os.close(slave_pty)
     try:
-        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
+        comm_session = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
@@ -1890,11 +1891,12 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         ## terminal echo on, the pty fed the written "abc\n" back to the master
         ## as "abc\r\n", so this read picked up the echo instead of leaprun's
         ## own stdout and never matched b"abc\n". The mismatch took the
-        ## 'return False' path, which blocked forever inside the 'with Popen'
-        ## block waiting on leaprun to exit (it was still running) -- the
-        ## deadlock. Echo off makes the read see leaprun's real stdout, and
-        ## read_pty_line() bounds the wait rather than blocking on the
-        ## non-blocking master.
+        ## 'return False' path while leaprun was still running, and the test
+        ## never tore the fake server down, so the final wait() blocked forever
+        ## on a leaprun that never got the signal to exit -- the deadlock. Echo
+        ## off makes the read see leaprun's real stdout, read_pty_line() bounds
+        ## the wait, and the finally below always tears the server down so
+        ## leaprun exits on every path.
         read_bytes: bytes = read_pty_line(master_pty)
         if read_bytes != b"abc\n":
             logging.error("leaprun did not print stdout properly!")
@@ -1910,13 +1912,22 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
             logging.error("leaprun errored out during shutdown!")
             return False
     finally:
-        ## Any early return from a failed assertion above leaves leaprun still
-        ## blocked in monitor_action_ipc(); kill it so this function cannot hang
-        ## on the final wait(). The deadlock this test exists to catch must
-        ## surface as a failing assertion, never as a hung suite.
-        if leaprun_proc.poll() is None:
+        ## Tear the fake server down on every path (the rest of the suite does
+        ## this inside its 'with' block; this test must too). Closing the comm
+        ## session breaks leaprun's IPC so it exits even after an early return
+        ## from a failed assertion. Then reap it with a bounded wait, escalating
+        ## to kill, so this test -- the one guarding against a pty deadlock --
+        ## can itself never hang on leaprun.
+        if comm_session is not None:
+            leaprun_helper_teardown_fake_server(
+                comm_session, comm_socket, "privleaptestone"
+            )
+        try:
+            leaprun_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
             leaprun_proc.kill()
-        leaprun_proc.wait()
+            leaprun_proc.wait()
+        master_pty_file.close()
     return True
 
 
