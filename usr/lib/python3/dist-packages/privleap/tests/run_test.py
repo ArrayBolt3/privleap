@@ -1870,6 +1870,15 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
             logging.error("Incorrect 'STDIN' message from leaprun!")
             return False
         comm_session.send_msg(PrivleapCommServerResultStdoutMsg(b"abc\n"))
+        ## Why the disabled echo (above) and the bounded read here matter: with
+        ## terminal echo on, the pty fed the written "abc\n" back to the master
+        ## as "abc\r\n", so this read picked up the echo instead of leaprun's
+        ## own stdout and never matched b"abc\n". The mismatch took the
+        ## 'return False' path, which blocked forever inside the 'with Popen'
+        ## block waiting on leaprun to exit (it was still running) -- the
+        ## deadlock. Echo off makes the read see leaprun's real stdout, and
+        ## read_pty_line() bounds the wait rather than blocking on the
+        ## non-blocking master.
         read_bytes: bytes = read_pty_line(master_pty)
         if read_bytes != b"abc\n":
             logging.error("leaprun did not print stdout properly!")
