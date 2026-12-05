@@ -1793,21 +1793,36 @@ def leaprun_stdin_end_test(mode: str) -> bool:
 def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
     """
     Reads one newline-terminated line from a pty master using a bounded select
-    loop, normalizing CRNL to NL. Returns whatever was read if no complete line
-    arrives within the timeout, so a stalled read fails the caller's assertion
-    instead of blocking forever on a non-blocking master fd.
+    loop, normalizing CRNL to NL. Returns the first line (through its newline),
+    or whatever was read so far if no complete line arrives within the timeout,
+    so a stalled read fails the caller's assertion instead of blocking forever
+    on a non-blocking master fd. Stops on EOF or a closed slave (the master
+    reports EIO / POLLHUP) rather than raising or busy-spinning.
     """
 
     read_buf: bytes = b""
     deadline: float = time.monotonic() + timeout
     while b"\n" not in read_buf and time.monotonic() < deadline:
         ready_list: list[int] = select.select([master_fd], [], [], 0.2)[0]
-        if master_fd in ready_list:
-            try:
-                read_buf += os.read(master_fd, 4096)
-            except BlockingIOError:
-                pass
-    return read_buf.replace(b"\r\n", b"\n")
+        if master_fd not in ready_list:
+            continue
+        try:
+            chunk: bytes = os.read(master_fd, 4096)
+        except BlockingIOError:
+            continue
+        except OSError:
+            ## Every slave fd is closed -- the master reports readable then
+            ## os.read raises EIO. Treat as end of input.
+            break
+        if chunk == b"":
+            ## EOF on the master.
+            break
+        read_buf += chunk
+    read_buf = read_buf.replace(b"\r\n", b"\n")
+    first_line: bytes
+    newline: bytes
+    first_line, newline, _ = read_buf.partition(b"\n")
+    return first_line + newline
 
 
 def leaprun_pty_terminator_test(bogus: str) -> bool:
@@ -1834,7 +1849,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
         "privleaptestone"
     )
-    with subprocess.Popen(
+    leaprun_proc: subprocess.Popen[bytes] = subprocess.Popen(
         [
             "sudo",
             "-u",
@@ -1846,7 +1861,8 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         stdout=slave_pty,
         stderr=slave_pty,
         stdin=slave_pty,
-    ) as leaprun_proc:
+    )
+    try:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
@@ -1893,6 +1909,14 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         if leaprun_proc.wait() != 0:
             logging.error("leaprun errored out during shutdown!")
             return False
+    finally:
+        ## Any early return from a failed assertion above leaves leaprun still
+        ## blocked in monitor_action_ipc(); kill it so this function cannot hang
+        ## on the final wait(). The deadlock this test exists to catch must
+        ## surface as a failing assertion, never as a hung suite.
+        if leaprun_proc.poll() is None:
+            leaprun_proc.kill()
+        leaprun_proc.wait()
     return True
 
 
