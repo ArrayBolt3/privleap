@@ -1300,7 +1300,13 @@ class PrivleapCommon:
     ## quickly to avoid this attack.
     socket_timeout: float = 0.1
     config_file_regex: re.Pattern[str] = re.compile(r"[-A-Za-z0-9_]+\.conf\Z")
-    user_name_regex: re.Pattern[str] = re.compile(r"[a-z_][-a-z0-9_]*\$?\Z")
+    ## Charset matches Debian adduser's NAME_REGEX / SYS_NAME_REGEX defaults
+    ## (leading letter or underscore, trailing optional '$' for machine
+    ## accounts), so a valid uppercase account resolves instead of being
+    ## reported as nonexistent.
+    user_name_regex: re.Pattern[str] = re.compile(
+        r"[a-zA-Z_][-a-zA-Z0-9_]*\$?\Z"
+    )
     uid_regex: re.Pattern[str] = re.compile(r"[0-9]+\Z")
     signal_name_regex: re.Pattern[str] = re.compile(r"[-A-Za-z0-9_.]+\Z")
     ## For each tuple, field 1 is the argument count lower bound, field 2 is

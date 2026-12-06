@@ -272,9 +272,13 @@ def main() -> NoReturn:
         ## deleted user's UID to correlate it to a UID.
         if control_user_struct is None:
             if control_action != "--destroy":
+                ## Exit 2 is leapctl@.service's RestartPreventExitStatus: a
+                ## permanently-absent account must stop the unit's restart
+                ## loop, not retry every RestartSec forever.
                 generic_error(
                     f"Specified account {repr(control_user_id)} does "
-                    + "not exist."
+                    + "not exist.",
+                    2,
                 )
         else:
             control_user_id = str(control_user_struct.pw_name)
