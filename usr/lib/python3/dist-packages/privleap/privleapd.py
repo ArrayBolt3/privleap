@@ -831,7 +831,7 @@ def check_client_ipc_msg(
         logging.error(
             "Received invalid message type '%s' from client run by "
             "account '%s'!",
-            type(comm_msg).__name__,
+            comm_msg.name,
             uid_to_username(comm_session.user_uid),
         )
         return True

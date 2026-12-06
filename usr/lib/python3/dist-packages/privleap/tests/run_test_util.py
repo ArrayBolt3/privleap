@@ -644,7 +644,7 @@ AuthorizedUsers=privleaptestone
 StreamStdin=true
 
 [action:test-ignore-stdin]
-Command=sleeep 1 && echo 'test-ignore-stdin'
+Command=sleep 1 && echo 'test-ignore-stdin'
 AuthorizedUsers=privleaptestone
 StreamStdin=true
 
@@ -751,6 +751,39 @@ AuthorizedUsers=privleaptestone
 [persistent-users]
 User=privleaptesttwo
 User=privleaptestthree
+"""
+    stream_stdin_good_config_file: str = """\
+[action:test-good-stream-stdin-one]
+Command=echo 'test-good-stream-stdin-one'
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-good-stream-stdin-two]
+Command=echo 'test-good-stream-stdin-two'
+AuthorizedUsers=privleaptestone
+StreamStdin=True
+
+[action:test-good-stream-stdin-three]
+Command=echo 'test-good-stream-stdin-three'
+AuthorizedUsers=privleaptestone
+StreamStdin=faLse
+
+[action:test-good-stream-stdin-four]
+Command=echo 'test-good-stream-stdin-four'
+AuthorizedUsers=privleaptestone
+StreamStdin=FALSE
+"""
+    stream_stdin_bad_one_config_file: str = """\
+[action:test-bad-stream-stdin-one]
+Command=echo 'test-bad-stream-stdin-one'
+AuthorizedUsers=privleaptestone
+StreamStdin=tru
+"""
+    stream_stdin_bad_two_config_file: str = """\
+[action:test-bad-stream-stdin-two]
+Command=echo 'test-bad-stream-stdin-two'
+AuthorizedUsers=privleaptestone
+StreamStdin=Flse
 """
     privleaptestone_create_error: bytes = (
         b"ERROR: privleapd encountered an error while creating a comm "
@@ -1240,6 +1273,12 @@ User=privleaptestthree
         "monitor_action_ipc: INFO: Action 'test-act-invalid-bash' requested "
         + "by account 'privleaptestone' completed\n",
     ]
+    signal_then_access_check_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-act-noreturn' "
+        + "for account 'privleaptestone'\n",
+        "check_client_ipc_msg: ERROR: Received invalid message type "
+        + "'ACCESS_CHECK' from client run by account 'privleaptestone'!\n",
+    ]
     send_valid_signal_and_bail_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-free' "
         + "for account 'privleaptestone'\n",
@@ -1501,6 +1540,20 @@ User=privleaptestthree
         + "header 'unrecognized-header''\n",
         "main: CRITICAL: Failed initial config load!\n",
     ]
+    stream_stdin_bad_one_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_one.conf:4:error:"
+        + "'StreamStdin' value 'tru' in action 'test-bad-stream-stdin-one' "
+        + "is neither 'true' nor 'false''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
+    stream_stdin_bad_two_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_two.conf:4:error:"
+        + "'StreamStdin' value 'flse' in action 'test-bad-stream-stdin-two' "
+        + "is neither 'true' nor 'false''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
     missing_auth_config_file_lines: list[str] = [
         "parse_config_file: ERROR: Error parsing config: "
         + "'/usr/lib/privleap/conf.d/missing_auth.conf:1:error:No "
@@ -1525,9 +1578,16 @@ User=privleaptestthree
         "handle_signal_message: INFO: Triggered action 'test-act-noreturn' "
         + "for account 'privleaptestone'\n",
         "check_client_ipc_msg: INFO: Action 'test-act-noreturn' "
-        + "prematurely terminated by account "
-        + "'privleaptestone'\n",
+        + "prematurely terminated by account 'privleaptestone'\n",
         "monitor_action_ipc: INFO: Action 'test-act-noreturn' requested by "
+        + "account 'privleaptestone' completed\n",
+    ]
+    leaprun_echoback_terminate_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-cat-root' "
+        + "for account 'privleaptestone'\n",
+        "check_client_ipc_msg: INFO: Action 'test-cat-root' prematurely "
+        + "terminated by account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root' requested by "
         + "account 'privleaptestone' completed\n",
     ]
     terminate_sent_first_lines: list[str] = [
@@ -1614,4 +1674,42 @@ User=privleaptestthree
         + "'test-act-deploy-local' for account 'privleaptestone'\n",
         "monitor_action_ipc: INFO: Action 'test-act-deploy-local' "
         + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_cat_root_slow_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root-slow' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_stdin_done_twice_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: ERROR: Second STDIN_END message received from "
+        + "account 'privleaptestone' while running action "
+        + "'test-cat-root-slow'!\n",
+    ]
+    test_stdin_after_stdin_done_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: ERROR: STDIN message received from account "
+        + "'privleaptestone' while running action 'test-cat-root-slow' after "
+        + "STDIN_END was received!\n",
+    ]
+    test_cat_root_partial_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-partial' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root-partial' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_ignore_stdin_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-ignore-stdin' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-ignore-stdin' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_flood_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-flood' for "
+        + "account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-flood' requested by account "
+        + "'privleaptestone' completed\n",
     ]

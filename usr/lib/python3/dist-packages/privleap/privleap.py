@@ -1009,6 +1009,8 @@ class PrivleapSession:
                     raise ConnectionAbortedError("Connection locked up") from e
                 ## not self.is_server_side
                 continue
+            except BrokenPipeError:
+                raise ConnectionAbortedError("Connection unexpectedly closed")
             if msg_sent == 0:
                 raise ConnectionAbortedError("Connection unexpectedly closed")
             msg_payload_sent += msg_sent
@@ -1487,6 +1489,7 @@ class PrivleapCommon:
                             current_auth_group_ids = []
                             current_target_user_id = None
                             current_target_group_id = None
+                            current_stream_stdin = None
                     else:
                         first_header_parsed = True
 

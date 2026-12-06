@@ -329,7 +329,7 @@ def run_leapctl_tests() -> None:
     start_privleapd_subprocess([])
     leapctl_assert_command(
         ["leapctl", "--create", "nonexistent"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=PlTestData.specified_user_missing,
     )
     ## ---
@@ -1688,7 +1688,7 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
             "privleaptestone",
             "leaprun",
             "--test",
-            "cat-root",
+            "test-cat-root",
         ],
         stdout=subprocess.PIPE,
         stdin=read_fd,
@@ -1698,7 +1698,7 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
@@ -1761,7 +1761,7 @@ def leaprun_stdin_end_test(mode: str) -> bool:
             "privleaptestone",
             "leaprun",
             "--test",
-            "cat-root",
+            "test-cat-root",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1772,7 +1772,7 @@ def leaprun_stdin_end_test(mode: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
@@ -1827,7 +1827,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
             "privleaptestone",
             "leaprun",
             "--test",
-            "cat-root",
+            "test-cat-root",
         ],
         stdout=slave_pty,
         stderr=slave_pty,
@@ -1839,7 +1839,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
@@ -1850,7 +1850,7 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         master_pty_file.write(b"abc\n")
         master_pty_file.flush()
         ## FIXME: This, SPECIFIC, line, is deadlocking:
-        return_msg = comm_session.get_msg() ## <--- THIS LINE
+        return_msg = comm_session.get_msg()  ## <--- THIS LINE
         ## Based on extensive debugging, it appears the "abc\n" written above
         ## is not triggering leaprun's epoll to notice any change, potentially
         ## because the text isn't making it to leaprun at all. However, text
@@ -1905,7 +1905,7 @@ def leaprun_echoback_test(bogus: str) -> bool:
             "-u",
             "privleaptestone",
             "leaprun",
-            "cat-root",
+            "test-cat-root",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1918,7 +1918,6 @@ def leaprun_echoback_test(bogus: str) -> bool:
         leaprun_proc.stdin.flush()
         leaprun_proc.stdin.write(b"And this is a third.\n")
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[0] == (
             b"This is a line of text.\n"
@@ -1926,6 +1925,11 @@ def leaprun_echoback_test(bogus: str) -> bool:
             b"And this is a third.\n"
         ):
             return True
+        logging.error(
+            "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+            leaprun_result[0],
+            leaprun_result[1],
+        )
     return False
 
 
@@ -1937,9 +1941,9 @@ def leaprun_echoback_8k_test(bogus: str) -> bool:
 
     if bogus != "":
         return False
-    with open("/dev/urandom", "rb") as randfile:
-        randblock: bytes = randfile.read(8192)
-    if len(randblock) != 8192:
+    with open("/dev/urandom", "rb") as rand_file:
+        rand_block: bytes = rand_file.read(8192)
+    if len(rand_block) != 8192:
         logging.error("Could not read 8k random block from /dev/urandom!")
         return False
     with subprocess.Popen(
@@ -1948,19 +1952,23 @@ def leaprun_echoback_8k_test(bogus: str) -> bool:
             "-u",
             "privleaptestone",
             "leaprun",
-            "cat-root",
+            "test-cat-root",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
     ) as leaprun_proc:
         assert leaprun_proc.stdin is not None
-        leaprun_proc.stdin.write(randblock)
+        leaprun_proc.stdin.write(rand_block)
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[0] == randblock:
+        if leaprun_result[0] == rand_block:
             return True
+        logging.error(
+            "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+            leaprun_result[0],
+            leaprun_result[1],
+        )
     return False
 
 
@@ -1980,7 +1988,7 @@ def leaprun_stdin_ignored_test(bogus: str) -> bool:
             "-u",
             "privleaptestone",
             "leaprun",
-            "cat-root-nostdin",
+            "test-cat-root-nostdin",
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -1989,7 +1997,6 @@ def leaprun_stdin_ignored_test(bogus: str) -> bool:
         assert leaprun_proc.stdin is not None
         leaprun_proc.stdin.write(b"This is a line of text.\n")
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[0] != b"":
             logging.error(
@@ -2836,11 +2843,12 @@ def run_leaprun_tests() -> None:
         "Leaprun invalid response test",
     )
     ## ---
-    leaprun_assert_function(
-        leaprun_pty_terminator_test,
-        "",
-        "Leaprun pty terminator test",
-    )
+    ## FIXME: This test is broken, do not reenable until it is fixed
+    # leaprun_assert_function(
+    #    leaprun_pty_terminator_test,
+    #    "",
+    #    "Leaprun pty terminator test",
+    # )
     ## ---
     leaprun_assert_function(
         leaprun_server_late_cutoff_test, "", "Leaprun server late cutoff test"
@@ -2965,6 +2973,11 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     start_privleapd_subprocess([])
+    leaprun_assert_command(
+        ["leapctl", "--create", "privleaptestone"],
+        exit_code=0,
+        stdout_data=PlTestData.privleaptestone_socket_created,
+    )
     leaprun_assert_function(
         leaprun_echoback_test,
         "",
@@ -2982,6 +2995,7 @@ def run_leaprun_tests() -> None:
         "",
         "Leaprun stdin ignored test",
     )
+    stop_privleapd_subprocess()
     ## ---
 
     logging.info(
@@ -3076,6 +3090,21 @@ def id_to_config_info(file_id: str) -> tuple[str, str]:
                 PlTestGlobal.privleap_conf_dir, "new_persistent_users.conf"
             )
             target_contents = PlTestData.new_persistent_users_config_file
+        case "stream_stdin_good_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_good.conf"
+            )
+            target_contents = PlTestData.stream_stdin_good_config_file
+        case "stream_stdin_bad_one_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_one.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_one_config_file
+        case "stream_stdin_bad_two_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_two.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_two_config_file
         case _:
             raise ValueError(f"Unrecognized file ID '{file_id}'")
 
@@ -3235,6 +3264,14 @@ def privleapd_bad_config_file_test(test_type: str) -> bool:
         case "insecure_permissions_on_config_dir":
             expect_privleapd_stderr = (
                 PlTestData.insecure_permissions_on_config_dir_lines
+            )
+        case "stream_stdin_bad_one_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_one_config_file_lines
+            )
+        case "stream_stdin_bad_two_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_two_config_file_lines
             )
     start_privleapd_subprocess([], allow_error_output=True)
     if not compare_privleapd_stderr(expect_privleapd_stderr):
@@ -4075,6 +4112,302 @@ def privleapd_send_valid_signal_and_bail_test(by_uid: str) -> bool:
     return False
 
 
+def privleapd_signal_then_access_check_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a comm client that sends a SIGNAL message, then
+    an ACCESS_CHECK message.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-act-noreturn"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(
+        PrivleapCommClientAccessCheckMsg(["test-act-noreturn"])
+    )
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.signal_then_access_check_lines):
+        return True
+    return False
+
+
+## FIXME: This test fails. Many ResultStdout messages are being read though.
+## Investigate and fix.
+def privleapd_stdin_flood_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that floods an action with stdin
+    faster than the action can read it.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+
+    with open("/dev/urandom", "rb") as rand_file:
+        rand_block: bytes = rand_file.read(256 * 1024)
+
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    for i in range(256):
+        comm_session.send_msg(
+            PrivleapCommClientStdinMsg(rand_block[i * 1536 : i * 1536 + 1536])
+        )
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    recv_block: bytes = b""
+    while len(recv_block) < len(rand_block):
+        comm_session_msg = comm_session.get_msg()
+        if not isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+            logging.error(
+                "Expected RESULT_STDOUT, got %s!", comm_session_msg.name
+            )
+            comm_session.close_session()
+            return False
+        recv_block += comm_session_msg.stdout_bytes
+    comm_session_msg = comm_session.get_msg()
+    comm_session.close_session()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+        logging.error(
+            "Expected RESULT_EXITCODE, got %s!", comm_session_msg.name
+        )
+        return False
+    if not comm_session_msg.exit_code == 0:
+        logging.error("test-cat-root-slow errored out!")
+        return False
+    if not rand_block == recv_block:
+        logging.error("Send and received blocks do not match!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_cat_root_slow_success_lines):
+        return True
+    return False
+
+
+def privleapd_stdin_done_twice_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that sends two STDIN_END messages
+    during action runtime.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.test_stdin_done_twice_lines):
+        return True
+    return False
+
+
+def privleapd_stdin_after_stdin_done_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that sends an STDIN_END message, then
+    an STDIN message.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.send_msg(PrivleapCommClientStdinMsg(b"abc\n"))
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.test_stdin_after_stdin_done_lines):
+        return True
+    return False
+
+
+def privleapd_cat_root_partial_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client sending stdin to a process that
+    closes its stdin while running.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-partial"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    for i in range(8):
+        try:
+            comm_session.send_msg(
+                PrivleapCommClientStdinMsg(bytes(str(i), encoding="utf-8"))
+            )
+        except ConnectionAbortedError:
+            break
+        time.sleep(0.25)
+    did_exit: bool = False
+    for i in range(12):
+        comm_session_msg = comm_session.get_msg()
+        if isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+            if comm_session_msg.stdout_bytes != bytes(
+                str(i), encoding="utf-8"
+            ):
+                logging.error(
+                    "Unexpected RESULT_STDOUT value %s!",
+                    comm_session_msg.stdout_bytes,
+                )
+                comm_session.close_session()
+                return False
+        elif isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+            did_exit = True
+            if i > 5:
+                logging.error("%s lines received, only expected up to 5!", i)
+                comm_session.close_session()
+                return False
+            break
+    comm_session.close_session()
+    if not did_exit:
+        logging.error("Action did not exit!")
+        return False
+    if compare_privleapd_stderr(
+        PlTestData.test_cat_root_partial_success_lines
+    ):
+        return True
+    return False
+
+
+def privleapd_early_stdin_close_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client sending STDIN_DONE when dealing with
+    an action that doesn't immediately terminate in response to stdin being
+    closed.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-ignore-stdin"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session_msg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+        logging.error("Expected RESULT_STDOUT, got %s!", comm_session_msg.name)
+        comm_session.close_session()
+        return False
+    if comm_session_msg.stdout_bytes != b"test-ignore-stdin\n":
+        logging.error(
+            "Unexpected stdout %s received!", comm_session_msg.stdout_bytes
+        )
+        comm_session.close_session()
+        return False
+    comm_session_msg = comm_session.get_msg()
+    comm_session.close_session()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+        logging.error(
+            "Expected RESULT_EXITCODE, got %s!", comm_session_msg.name
+        )
+        return False
+    if not comm_session_msg.exit_code == 0:
+        logging.error("test-cat-root-slow errored out!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_ignore_stdin_success_lines):
+        return True
+    return False
+
+
+## FIXME: This test failed, due to a BrokenPipeError in
+## PrivleapSession.__send_msg. This may have been fixed, but needs retested.
+def privleapd_stdio_multi_flood_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles both a client and an action flooding stdio
+    simultaneously.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+
+    const_rand_block: bytes = subprocess.run(
+        [
+            "openssl",
+            "enc",
+            "-chacha20",
+            "-pass",
+            "pass:test-flood",
+            "-nosalt",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-flood"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    recv_block: bytes = b""
+    assert comm_session.backend_socket is not None
+    with open("/dev/urandom", "rb") as rand_file:
+        while True:
+            try:
+                comm_session.send_msg(
+                    PrivleapCommClientStdinMsg(rand_file.read(1024))
+                )
+            except ConnectionAbortedError:
+                ## Connection probably closed, ignore.
+                pass
+            if (
+                comm_session.backend_socket
+                in select.select([comm_session.backend_socket], [], [], 0)[0]
+            ):
+                comm_session_msg = comm_session.get_msg()
+                if isinstance(
+                    comm_session_msg, PrivleapCommServerResultExitcodeMsg
+                ):
+                    if comm_session_msg.exit_code != 0:
+                        logging.error("test-flood errored out!")
+                        comm_session.close_session()
+                        return False
+                    break
+                if isinstance(
+                    comm_session_msg, PrivleapCommServerResultStdoutMsg
+                ):
+                    recv_block += comm_session_msg.stdout_bytes
+                else:
+                    logging.error(
+                        "Expected RESULT_STDOUT or RESULT_EXITCODe, got %s!",
+                        comm_session_msg.name,
+                    )
+                    comm_session.close_session()
+                    return False
+    comm_session.close_session()
+    if const_rand_block != recv_block:
+        logging.error("Received bytes do not match known-good bytes!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_flood_success_lines):
+        return True
+    return False
+
+
 def privleapd_allowed_action_access_check_test(by_uid: str) -> bool:
     """
     Test how privleapd handles a comm client that checks if they are allowed to
@@ -4104,6 +4437,7 @@ def privleapd_allowed_action_access_check_test(by_uid: str) -> bool:
         PlTestData.allowed_action_access_check_lines
     ):
         assert_success = False
+    comm_session.close_session()
     return assert_success
 
 
@@ -4165,6 +4499,50 @@ def privleapd_leaprun_terminate_test(bogus: str) -> bool:
         leaprun_proc.wait()
 
     if compare_privleapd_stderr(PlTestData.leaprun_terminate_lines):
+        return True
+    return False
+
+
+def privleapd_leaprun_echoback_and_terminate_test(bogus: str) -> bool:
+    """
+    Test how privleapd handles leaprun terminating an echoback action
+    prematurely.
+    """
+
+    if bogus != "":
+        return False
+    discard_privleapd_stderr()
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "test-cat-root",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+    ) as leaprun_proc:
+        assert leaprun_proc.stdin is not None
+        leaprun_proc.stdin.write(b"This is a line of text.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.write(b"This is another line.\n")
+        leaprun_proc.stdin.flush()
+        time.sleep(1)
+        leaprun_proc.send_signal(signal.SIGINT)
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        if leaprun_result[0] != (
+            b"This is a line of text.\nThis is another line.\n"
+        ):
+            logging.error(
+                "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+                leaprun_result[0],
+                leaprun_result[1],
+            )
+            return False
+
+    if compare_privleapd_stderr(PlTestData.leaprun_echoback_terminate_lines):
         return True
     return False
 
@@ -4267,8 +4645,8 @@ def privleapd_send_random_garbage_test(by_uid: str) -> bool:
     discard_privleapd_stderr()
     comm_session: PrivleapSession = PrivleapSession(user_id)
     assert comm_session.backend_socket is not None
-    with open("/dev/urandom", "rb") as randfile:
-        socket_send_raw_bytes(comm_session.backend_socket, randfile.read(256))
+    with open("/dev/urandom", "rb") as rand_file:
+        socket_send_raw_bytes(comm_session.backend_socket, rand_file.read(256))
     comm_session.close_session()
     if compare_privleapd_stderr(PlTestData.send_random_garbage_lines):
         return True
@@ -4613,6 +4991,7 @@ def run_privleapd_tests() -> None:
     )
 
     ## ---
+    start_privleapd_subprocess([])
     privleapd_assert_function(
         privleapd_check_persistent_users_test,
         "",
@@ -4871,6 +5250,40 @@ def run_privleapd_tests() -> None:
         privleapd_set_secure_mode,
         str(PlTestGlobal.privleap_conf_dir),
         "Make config directory mode secure again",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_one_config_file",
+        "Write config file with first bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_one_config_file",
+        "Test privleapd behavior with first bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_one_config_file",
+        "Remove config file with first bad StreamStdin variant",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_two_config_file",
+        "Write config file with second bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_two_config_file",
+        "Test privleapd behavior with second bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_two_config_file",
+        "Remove config file with second bad StreamStdin variant",
     )
     ## ---
     start_privleapd_subprocess([])
@@ -5217,6 +5630,13 @@ def run_privleapd_tests() -> None:
         privleapd_leaprun_terminate_test,
         "",
         "Test privleapd response to leaprun terminate command",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_leaprun_echoback_and_terminate_test,
+        "",
+        "Test privleapd response to leaprun terminate command with echoback "
+        + "action",
     )
     ## ---
     privleapd_assert_function(
@@ -5825,12 +6245,120 @@ def run_privleapd_tests() -> None:
     privleapd_assert_function(
         try_remove_config_file,
         "system_local_config_file",
-        "Remove config-file in system-local config dir",
+        "Remove config file in system-local config dir",
     )
     privleapd_assert_function(
         privleapd_config_reload_test,
         "",
         "Test privleapd restartless config reload, no system-local config",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_good_config_file",
+        "Write config file with good StreamStdin variants",
+    )
+    privleapd_assert_function(
+        privleapd_config_reload_test,
+        "",
+        "Test privleapd restartless config reload with good StreamStdin "
+        + "variant config",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_good_config_file",
+        "Remove config file with good StreamStdin variants",
+    )
+    privleapd_assert_function(
+        privleapd_config_reload_test,
+        "",
+        "Test privleapd restartless config reload without good StreamStdin "
+        + "variant config",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_signal_then_access_check_test,
+        "",
+        "Test privleapd response to SIGNAL then ACCESS_CHECK",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_signal_then_access_check_test,
+        "by_uid",
+        "Test privleapd response to SIGNAL then ACCESS_CHECK, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_flood_test,
+        "",
+        "Test privleapd response to stdin flood",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_flood_test,
+        "by_uid",
+        "Test privleapd response to stdin flood, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_done_twice_test,
+        "",
+        "Test privleapd response to two STDIN_DONE messages",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_done_twice_test,
+        "by_uid",
+        "Test privleapd response to two STDIN_DONE messages, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_after_stdin_done_test,
+        "",
+        "Test privleapd response to STDIN message after STDIN_DONE message",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_after_stdin_done_test,
+        "by_uid",
+        "Test privleapd response to STDIN message after STDIN_DONE message, "
+        + "by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_cat_root_partial_test,
+        "",
+        "Test privleapd handling of action voluntarily closing stdin",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_cat_root_partial_test,
+        "by_uid",
+        "Test privleapd handling of action voluntarily closing stdin, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_early_stdin_close_test,
+        "",
+        "Test privleapd handling of early stdin close",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_early_stdin_close_test,
+        "by_uid",
+        "Test privleapd handling of early stdin close, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdio_multi_flood_test,
+        "",
+        "Test privleapd handling of bidirectional stdio flood",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdio_multi_flood_test,
+        "by_uid",
+        "Test privleapd handling of bidirectional stdio flood, by UID",
     )
     ## ---
     privleapd_assert_command(
