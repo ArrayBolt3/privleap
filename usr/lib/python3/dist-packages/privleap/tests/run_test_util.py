@@ -321,9 +321,36 @@ def stop_privleapd_subprocess() -> None:
     PlTestGlobal.privleapd_running = False
 
 
+def use_setpriv_maybe(
+    command_data: list[str],
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
+) -> list[str]:
+    """
+    Adds a setpriv prefix to the provided command if setpriv_user is not None.
+    """
+
+    if setpriv_user is None:
+        return command_data
+    new_command_data: list[str] = [
+        "setpriv",
+        "--reuid",
+        setpriv_user,
+        "--regid",
+        setpriv_group if setpriv_group is not None else setpriv_user,
+        "--clear-groups",
+        "--",
+    ]
+    new_command_data.extend(command_data)
+    return new_command_data
+
+
+# pylint: disable=too-many-arguments, too-many-positional-arguments
 def assert_command_result(
     command_data: list[str],
     exit_code: int,
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
     stdout_data: bytes = b"",
     stderr_data: bytes = b"",
     filter_func: Callable[[bytes, bool], bytes] | None = None,
@@ -343,7 +370,9 @@ def assert_command_result(
         )
         sys.exit(1)
     test_result: subprocess.CompletedProcess[bytes] = subprocess.run(
-        command_data, check=False, capture_output=should_capture_output
+        use_setpriv_maybe(command_data, setpriv_user, setpriv_group),
+        check=False,
+        capture_output=should_capture_output,
     )
     logging.info("Ran command: %s", command_data)
     logging.info("Exit code: %s", test_result.returncode)
@@ -649,7 +678,7 @@ AuthorizedUsers=privleaptestone
 StreamStdin=true
 
 [action:test-flood]
-Command=openssl enc -chacha20 -pass pass:"test-flood" -nosalt </dev/zero 2>/dev/null | head -c262144
+Command=openssl enc -chacha20 -pass pass:test-flood -nosalt </dev/zero 2>/dev/null | head -c262144
 AuthorizedUsers=privleaptestone
 StreamStdin=true
 
@@ -977,27 +1006,27 @@ StreamStdin=Flse
         + b"'TRIGGER' message!\n"
     )
     test_act_free_authorized: bytes = (
-        b"Account 'privleaptestone' (1002) is authorized to run action "
+        b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-free'.\n"
     )
     test_act_multi_auth: bytes = (
-        b"Account 'privleaptestone' (1002) is authorized to run action "
+        b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-free'.\n"
-        + b"Account 'privleaptestone' (1002) is authorized to run action "
+        + b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-grouppermit-userrestrict'.\n"
     )
     test_act_multi_unauth: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonsenseabc'.\n"
-        + b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        + b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonsensedef'.\n"
     )
     test_act_userrestrict_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-userrestrict'.\n"
     )
     test_act_grouprestrict_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-grouprestrict'.\n"
     )
     test_act_multiuser_permit_unauthorized: bytes = (
@@ -1013,19 +1042,19 @@ StreamStdin=Flse
         b"'test-act-multiuser-multigroup-permit'.\n"
     )
     test_act_nonexistent_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonexistent'.\n"
     )
     test_act_added1_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-added1'.\n"
     )
     test_act_added2_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-added2'.\n"
     )
     test_act_invalid_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-invalid'.\n"
     )
     user_override_fakeroot_only_invalid = (
@@ -1033,21 +1062,19 @@ StreamStdin=Flse
         + b"'--user-override=USER'!\n"
     )
     test_act_target_user: bytes = (
-        b"uid=1002(privleaptestone) gid=1002(privleaptestone) groups=1002("
+        b"uid=1001(privleaptestone) gid=1001(privleaptestone) groups=1001("
         + b"privleaptestone)\n"
     )
     test_act_target_group: bytes = (
-        b"uid=0(root) gid=1002(privleaptestone) "
-        + b"groups=1002(privleaptestone)\n"
+        b"uid=0(root) gid=1001(privleaptestone) "
+        + b"groups=1001(privleaptestone)\n"
     )
     test_act_target_user_and_group: bytes = (
-        b"uid=1002(privleaptestone) gid=0(root) groups=0(root)\n"
+        b"uid=1001(privleaptestone) gid=0(root) groups=0(root)\n"
     )
     test_act_rootdata: bytes = (
         b"/root\n"
         b"uid=0(root) gid=0(root) groups=0(root)\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"AUTOPKGTEST_NORMAL_USER=unshare\n"
         b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/root\n"
         b"LANG=C.UTF-8\n"
@@ -1056,7 +1083,7 @@ StreamStdin=Flse
         b"MAIL=/var/mail/root\n"
         b"OLDPWD=/\n"
         b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
-        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PRIVLEAP_CALLER_UID=1001\n"
         b"PWD=/root\n"
         b"SHELL=/usr/bin/bash\n"
         b"USER=root\n"
@@ -1064,10 +1091,8 @@ StreamStdin=Flse
     )
     test_act_userdata: bytes = (
         b"/home/privleaptestone\n"
-        b"uid=1002(privleaptestone) gid=1002(privleaptestone) "
-        b"groups=1002(privleaptestone)\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"AUTOPKGTEST_NORMAL_USER=unshare\n"
+        b"uid=1001(privleaptestone) gid=1001(privleaptestone) "
+        b"groups=1001(privleaptestone)\n"
         b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/home/privleaptestone\n"
         b"LANG=C.UTF-8\n"
@@ -1076,7 +1101,7 @@ StreamStdin=Flse
         b"MAIL=/var/mail/root\n"
         b"OLDPWD=/\n"
         b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
-        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PRIVLEAP_CALLER_UID=1001\n"
         b"PWD=/home/privleaptestone\n"
         b"SHELL=/usr/bin/bash\n"
         b"USER=privleaptestone\n"

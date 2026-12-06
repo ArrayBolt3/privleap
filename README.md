@@ -62,6 +62,14 @@ test suite:
 Additionally, the `/usr/bin/newuidmap` and `/usr/bin/newgidmap`
 executables must be SUID-root.
 
+Additionally, if you want to use the QEMU testing mode, you will need to
+install the appropriate `qemu-system-*` package for your host's architecture,
+and will need to create an autopkgtest disk image at
+`$HOME/autopkgtest-trixie.img` using `autopkgtest-build-qemu`. This image does
+not need any special customizations. The host must support hardware
+virtualization for this to work properly; as a result, Qubes OS cannot use
+this mode.
+
 It is recommended, though not necessarily required, that the host system
 be running Debian 13 or a compatible derivative thereof such as
 [Kicksecure](https://www.kicksecure.com/).
@@ -74,10 +82,12 @@ function regardless of your current working directory when you call it. Do
 **NOT** attempt to run the tests directly, they will cause damage to the system
 they are run on!
 
-`run_autopkgtest` creates an unshare tarball under
-`~/.cache/sbuild/trixie-amd64.tar.zst`. This tarball may eventually become
-outdated as packages in Debian are upgraded, or it may end up improperly built
-if you interrupt `run_autopkgtest` while it is building the tarball initially.
-If for some reason you need to rebuild this tarball from scratch before running
-the next test, run `run_autopkgtest --reset-tarball`. This will delete the
-tarball and regenerate it, then run the tests as usual.
+When not using its QEMU mode, `run_autopkgtest` creates an unshare tarball
+under `~/.cache/sbuild/trixie-amd64.tar.zst`. This tarball may eventually
+become outdated as packages in Debian are upgraded, or it may end up
+improperly built if you interrupt `run_autopkgtest` while it is building the
+tarball initially. If for some reason you need to rebuild this tarball from
+scratch before running the next test, run `run_autopkgtest --reset-tarball`.
+This will delete the tarball and regenerate it, then run the tests as usual.
+
+Run `./run_autopkgtest --help` for full use details.

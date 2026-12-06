@@ -1009,8 +1009,10 @@ class PrivleapSession:
                     raise ConnectionAbortedError("Connection locked up") from e
                 ## not self.is_server_side
                 continue
-            except BrokenPipeError:
-                raise ConnectionAbortedError("Connection unexpectedly closed")
+            except BrokenPipeError as e:
+                raise ConnectionAbortedError(
+                    "Connection unexpectedly closed"
+                ) from e
             if msg_sent == 0:
                 raise ConnectionAbortedError("Connection unexpectedly closed")
             msg_payload_sent += msg_sent

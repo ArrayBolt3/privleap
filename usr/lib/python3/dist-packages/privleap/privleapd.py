@@ -954,10 +954,18 @@ def monitor_action_ipc(
                 stderr_buf = action_process.stderr.read(1024)
             if not stdin_blocked and not stdin_done and stdin_buf != b"":
                 assert stdin_fileno is not None
+                ## Python's documentation seems to suggest a BlockingIOError
+                ## will be raised if not all data can be written, but in
+                ## practice this does not seem to happen and one needs to look
+                ## at write()'s return value to determine how much data was
+                ## written. Both methods are implemented here for safety.
                 try:
-                    action_process.stdin.write(stdin_buf)
+                    bytes_written: int = action_process.stdin.write(stdin_buf)
                     action_process.stdin.flush()
-                    stdin_buf = b""
+                    stdin_buf = stdin_buf[bytes_written:]
+                    if stdin_buf != b"":
+                        stdin_blocked = True
+                        epoll_obj.register(stdin_fileno, select.EPOLLOUT)
                 except BlockingIOError as e:
                     if e.characters_written > 0:
                         stdin_buf = stdin_buf[e.characters_written :]

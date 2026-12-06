@@ -31,8 +31,6 @@ create_autopkgtest_tarball() {
     "${target_distribution}" \
     "${autopkgtest_tarball_path}" \
     --customize-hook='chroot "$1" passwd --delete root' \
-    --customize-hook='chroot "$1" useradd --home-dir /home/user --create-home user' \
-    --customize-hook='chroot "$1" passwd --delete user' \
     --customize-hook='cp /etc/hosts "$1/etc/hosts"' \
     --customize-hook=/usr/share/autopkgtest/setup-commands/setup-testbed \
     https://deb.debian.org/debian
@@ -41,13 +39,13 @@ create_autopkgtest_tarball() {
 offer_package_install() {
   local pkg_name install_yn
   pkg_name="$1"
-  1>&2 echo "${pkg_name} is not installed, but is needed to run the test suite."
-  1>&2 echo -n 'Would you like to install it now? [y/N] '
+  printf '%s\n' "${pkg_name} is not installed, but is needed to run the test suite." >&2
+  printf '%s' 'Would you like to install it now? [y/N] ' >&2
   read -r install_yn
   if [ "${install_yn,,}" = 'y' ]; then
     sudo apt-get install "${pkg_name}"
   else
-    1>&2 echo 'Test run aborted.'
+    printf '%s\n' 'Test run aborted.' >&2
     exit 1
   fi
 }
@@ -63,20 +61,23 @@ print_usage() {
   local help_info
   help_info='run_autopkgtest: Runs regression tests for privleap using autopkgtest
 Usage:
-  run_autopkgtest [--reset-tarball|--clean] [<mode>]
+  run_autopkgtest [--qemu] [--reset-tarball|--clean] [<mode>]
 Options:
+  --qemu: Use the autopkgtest QEMU backend with a pre-built disk image,
+    instead of unshare. Provides a slightly more accurate testing environment.
   --reset-tarball: Deletes and recreates the tarball used by unshare
     for running the tests.
   --clean: Delete test artifacts, but do not run the test.
   <mode>: One of "all", "leapctl", "leaprun", or "privleapd". Specifies which
     component of privleap to test. Mandatory unless --clean is passed.'
-  printf '%s\n' "${help_info}" 1>&2
+  printf '%s\n' "${help_info}" >&2
 }
 
 run_autopkgtest() {
   local arg stop_after_clean
   stop_after_clean='false'
   delete_old_tarball='false'
+  use_qemu='false'
   test_component=''
   if [ "${1:-}" = '--help' ] || [ "${1:-}" = '-h' ] || [ "${1:-}" = '-?' ]; then
     print_usage
@@ -84,8 +85,13 @@ run_autopkgtest() {
   fi
 
   if [ "$(id -u)" = '0' ]; then
-    1>&2 echo 'Do not run this script as root!'
+    printf '%s\n' 'Do not run this script as root!' >&2
     exit 1
+  fi
+
+  if [ "${1:-}" = '--qemu' ]; then
+    use_qemu='true'
+    shift
   fi
 
   if [ "${1:-}" = '--clean' ]; then
@@ -113,12 +119,12 @@ run_autopkgtest() {
   fi
 
   if [ "$(basename "${privleap_project_dir}")" != 'privleap' ]; then
-    1>&2 echo 'The run_autopkgtest script does not appear to be in the root of the privleap source tree!'
+    printf '%s\n' 'The run_autopkgtest script does not appear to be in the root of the privleap source tree!' >&2
     exit 1
   fi
   if [ "$(pwd)" != "${privleap_project_dir}" ]; then
     cd "${privleap_project_dir}" >/dev/null || {
-      1>&2 echo 'Cannot change to privleap source tree directory!'
+      printf '%s\n' 'Cannot change to privleap source tree directory!' >&2
       exit 1
     }
   fi
@@ -130,7 +136,7 @@ run_autopkgtest() {
 
   ## Test-mode dependency checks
   if ! [ -x '/usr/bin/unshare' ]; then
-    1>&2 echo 'unshare is not executable or does not exist!'
+    printf '%s\n' 'unshare is not executable or does not exist!' >&2
     exit 1
   fi
   if ! [ -f '/usr/bin/autopkgtest' ]; then
@@ -148,6 +154,12 @@ run_autopkgtest() {
   if ! [ -f '/usr/bin/newuidmap' ] || ! [ -f '/usr/bin/newgidmap' ]; then
     offer_package_install 'uidmap'
   fi
+  if ! [ -f "/usr/bin/qemu-system-$(uname -m)" ]; then
+    ## Not using offer_package_install here as mapping system architectures to
+    ## qemu-system-* package names is difficult.
+    printf '%s\n' "qemu-system-$(uname -m) could not be found, please install it!" >&2
+    exit 1
+  fi
   if [ "$(stat -c "%u|%a" /usr/bin/newuidmap)" != '0|4755' ]; then
     if [ -f /run/qubes/persistent-rw-only ] \
       || [ -f /run/qubes/persistent-none ]; then
@@ -155,7 +167,7 @@ run_autopkgtest() {
       sudo chown root:root /usr/bin/newuidmap
       sudo chmod 4755 /usr/bin/newuidmap
     else
-      1>&2 echo 'autopkgtest requires /usr/bin/newuidmap to be SUID-root!'
+      printf '%s\n' 'autopkgtest requires /usr/bin/newuidmap to be SUID-root!' >&2
       exit 1
     fi
   fi
@@ -166,7 +178,7 @@ run_autopkgtest() {
       sudo chown root:root /usr/bin/newgidmap
       sudo chmod 4755 /usr/bin/newgidmap
     else
-      1>&2 echo 'autopkgtest requires /usr/bin/newgidmap to be SUID-root!'
+      printf '%s\n' 'autopkgtest requires /usr/bin/newgidmap to be SUID-root!' >&2
       exit 1
     fi
   fi
@@ -185,15 +197,22 @@ run_autopkgtest() {
     > "${tests_control_file}"
 
   dpkg-buildpackage -i -us -uc -b || {
-    1>&2 echo 'Cannot build privleap deb package!'
+    printf '%s\n' 'Cannot build privleap deb package!' >&2
     exit 1
   }
   cd ..
-  TMPDIR=/tmp TMP=/tmp autopkgtest -l "${test_log_file}" \
-    --output-dir="${test_artifacts_dir}" --apt-upgrade -B privleap*.deb \
-    "${privleap_project_dir}" -- unshare \
-    --tarball "${autopkgtest_tarball_path}"
-  echo "Test complete. Results are stored in ${privleap_project_dir}/privleap-test-log.txt."
+  if [ "${use_qemu}" = 'true' ]; then
+    TMPDIR=/tmp TMP=/tmp autopkgtest -l "${test_log_file}" \
+      --output-dir="${test_artifacts_dir}" --apt-upgrade -B privleap*.deb \
+      "${privleap_project_dir}" --env PRIVLEAP_TEST_ENV=qemu -- \
+      qemu "${HOME}"/autopkgtest-trixie.img --cpus="$(nproc)"
+  else
+    TMPDIR=/tmp TMP=/tmp autopkgtest -l "${test_log_file}" \
+      --output-dir="${test_artifacts_dir}" --apt-upgrade -B privleap*.deb \
+      "${privleap_project_dir}" --env PRIVLEAP_TEST_ENV=unshare -- unshare \
+      --tarball "${autopkgtest_tarball_path}"
+  fi
+  printf '%s\n' "Test complete. Results are stored in ${privleap_project_dir}/privleap-test-log.txt."
 }
 
 run_autopkgtest "$@"
