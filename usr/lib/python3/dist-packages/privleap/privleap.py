@@ -456,6 +456,31 @@ class PrivleapCommServerResultExitcodeMsg(PrivleapMsg):
         ).encode("utf-8")
 
 
+class PrivleapCommServerStdinFullMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from server to client.
+
+    Warns the client that the action's stdin is blocked and the client will be
+    killed if it sends too much more data until the block clears.
+    """
+
+    name = "STDIN_FULL"
+
+
+class PrivleapCommServerStdinFreeMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from server to client.
+
+    Informs the client that the action's stdin is no longer blocked.
+    """
+
+    name = "STDIN_FREE"
+
+
 class PrivleapCommServerAuthorizedMsg(PrivleapMsg):
     """
     Privleap message.
@@ -975,6 +1000,10 @@ class PrivleapSession:
             return PrivleapCommServerResultStderrMsg(blob)
         if msg_type_str == "RESULT_EXITCODE":
             return PrivleapCommServerResultExitcodeMsg(int(param_list[0]))
+        if msg_type_str == "STDIN_FULL":
+            return PrivleapCommServerStdinFullMsg()
+        if msg_type_str == "STDIN_FREE":
+            return PrivleapCommServerStdinFreeMsg()
         if msg_type_str == "AUTHORIZED":
             return PrivleapCommServerAuthorizedMsg(param_list)
         if msg_type_str == "UNAUTHORIZED":
@@ -1055,6 +1084,8 @@ class PrivleapSession:
                 PrivleapCommServerResultStdoutMsg,
                 PrivleapCommServerResultStderrMsg,
                 PrivleapCommServerResultExitcodeMsg,
+                PrivleapCommServerStdinFullMsg,
+                PrivleapCommServerStdinFreeMsg,
                 PrivleapCommServerAuthorizedMsg,
                 PrivleapCommServerUnauthorizedMsg,
                 PrivleapCommServerAccessCheckResultsEndMsg,
@@ -1333,6 +1364,8 @@ class PrivleapCommon:
         "RESULT_STDOUT": (0, 0, True),
         "RESULT_STDERR": (0, 0, True),
         "RESULT_EXITCODE": (1, 1, False),
+        "STDIN_FULL": (0, 0, False),
+        "STDIN_FREE": (0, 0, False),
         "AUTHORIZED": (1, 63, False),
         "UNAUTHORIZED": (1, 63, False),
         "ACCESS_CHECK_RESULTS_END": (0, 0, False),
@@ -1673,6 +1706,12 @@ class PrivleapCommon:
                             )
                     elif config_key == "StreamStdin":
                         config_val = config_val.lower()
+                        if current_stream_stdin is not None:
+                            return (
+                                f"{config_file}:{line_idx}:error:"
+                                f"Multiple 'StreamStdin' keys in action "
+                                f"'{current_action_name}'"
+                            )
                         if config_val == "true":
                             current_stream_stdin = True
                         elif config_val == "false":

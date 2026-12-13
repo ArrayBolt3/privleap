@@ -210,6 +210,16 @@ understand:
   not include a binary blob. May be sent at any time after sending `TRIGGER`.
   * For instance, if the action exited with code `42`, the message
     `RESULT_EXITCODE 1 42` would be sent by the server.
+* `STDIN_FULL` - Warns the client that the action's stdin buffer has filled up.
+  Supports no arguments. Does not include a binary blob. May be sent at any
+  time after sending `TRIGGER`, but must not be sent after the server has
+  processed a `TERMINATE` message from the client or after the server has sent
+  `RESULT_EXITCODE`.
+* `STDIN_FREE` - Informs the client that the action's stdin buffer is no longer
+  full. Supports no arguments. Does not include a binary blob. May be sent at
+  any time after sending `TRIGGER`, but must not be sent after the server has
+  processed a `TERMINATE` message from the client or after the server has sent
+  `RESULT_EXITCODE`.
 * `AUTHORIZED` - Indicates that the client is authorized to trigger the
   actions specified in the message. Supports up to 63 arguments, with only one
   argument being mandatory. Does not include a binary blob. May be sent at any
@@ -252,7 +262,10 @@ session with `privleapd` and send either a `SIGNAL` or `ACCESS_CHECK` message.
   `UNAUTHORIZED` otherwise. If `TRIGGER` is sent, the server will will send
   `RESULT_STDOUT` and `RESULT_STDERR` messages to stream the stdout and stderr
   output from the action to the client, then sent `RESULT_EXITCODE` once the
-  action finishes to send the exit code to the client.
+  action finishes to send the exit code to the client. The various STDIN*
+  messages may be used to stream stdin from the client to the action, but
+  STDIN* messages from the client may be ignored if the server does not wish to
+  forward this information.
 * If an `ACCESS_CHECK` message is sent, `privleapd` will respond with an
   `AUTHORIZED` message listing all specified actions the client is authorized
   to trigger, and an `UNAUTHORIZED` message listing all specified actions the

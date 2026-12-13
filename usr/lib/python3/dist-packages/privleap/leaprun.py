@@ -32,6 +32,8 @@ from .privleap import (
     PrivleapCommServerResultExitcodeMsg,
     PrivleapCommServerResultStderrMsg,
     PrivleapCommServerResultStdoutMsg,
+    PrivleapCommServerStdinFreeMsg,
+    PrivleapCommServerStdinFullMsg,
     PrivleapCommServerTriggerErrorMsg,
     PrivleapCommServerTriggerMsg,
     PrivleapCommServerUnauthorizedMsg,
@@ -284,6 +286,8 @@ def monitor_action_ipc() -> NoReturn:
     stdin_fileno: int | None = (
         sys.stdin.fileno() if sys.stdin is not None else None
     )
+    stdin_blocked: bool = False
+    stdin_end_sent: bool = False
 
     if stdin_fileno is not None:
         os.set_blocking(stdin_fileno, False)
@@ -296,12 +300,12 @@ def monitor_action_ipc() -> NoReturn:
 
         ready_stream_list: list[int] = [x[0] for x in epoll_obj.poll(0.1)]
 
-        read_input: bool = False
+        finish_loop: bool = False
         comm_msg: PrivleapMsg | None = None
         if socket_fileno in ready_stream_list:
             try:
                 comm_msg = LeaprunGlobal.comm_session.get_msg()
-                read_input = True
+                finish_loop = True
             except Exception:
                 if processing_trigger:
                     generic_error(
@@ -313,7 +317,7 @@ def monitor_action_ipc() -> NoReturn:
                         "privleapd didn't return a valid message sequence!"
                     )
 
-        if stdin_fileno in ready_stream_list:
+        if stdin_fileno in ready_stream_list and stdin_buf == b"":
             ## We don't need to check if processing_trigger is True, because
             ## stdin_fileno is only registered with epoll_obj when
             ## processing_trigger is first set to True.
@@ -325,16 +329,23 @@ def monitor_action_ipc() -> NoReturn:
                 stdin_buf = sys.stdin.buffer.read(1024)
                 if stdin_buf == b"":
                     ## stdin closed or EOF received from tty.
-                    epoll_obj.unregister(stdin_fileno)
+                    if not stdin_blocked and not stdin_end_sent:
+                        epoll_obj.unregister(stdin_fileno)
                     send_stdin_end()
+                    stdin_end_sent = True
                 else:
-                    read_input = True
+                    finish_loop = True
             except OSError:
                 ## stdin closed?
-                epoll_obj.unregister(stdin_fileno)
+                if not stdin_blocked and not stdin_end_sent:
+                    epoll_obj.unregister(stdin_fileno)
                 send_stdin_end()
+                stdin_end_sent = True
 
-        if not read_input:
+        if stdin_buf != b"":
+            finish_loop = True
+
+        if not finish_loop:
             continue
 
         if comm_msg is not None:
@@ -416,11 +427,15 @@ def monitor_action_ipc() -> NoReturn:
                 ## Only now can we accept stdin and start streaming it to the
                 ## server.
                 if stdin_fileno is not None:
+                    ## It's not possible for stdin to be blocked yet as we
+                    ## haven't sent any stdin to the server, so we can skip
+                    ## checking stdin_blocked and stdin_end_sent here.
                     try:
                         epoll_obj.register(stdin_fileno, select.EPOLLIN)
                     except Exception:
                         ## stdin might be closed or provided by /dev/null.
                         send_stdin_end()
+                        stdin_end_sent = True
                 else:
                     send_stdin_end()
 
@@ -452,10 +467,36 @@ def monitor_action_ipc() -> NoReturn:
                     )
                 cleanup_and_exit(comm_msg.exit_code)
 
+            elif isinstance(comm_msg, PrivleapCommServerStdinFullMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned an 'STDIN_FULL' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                if not stdin_blocked and not stdin_end_sent:
+                    assert stdin_fileno is not None
+                    epoll_obj.unregister(stdin_fileno)
+                stdin_blocked = True
+
+            elif isinstance(comm_msg, PrivleapCommServerStdinFreeMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned an 'STDIN_FREE' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                stdin_blocked = False
+                if not stdin_blocked and not stdin_end_sent:
+                    assert stdin_fileno is not None
+                    try:
+                        epoll_obj.register(stdin_fileno, select.EPOLLIN)
+                    except Exception:
+                        send_stdin_end()
+                        stdin_end_sent = True
+
             else:
                 unexpected_msg_error(comm_msg)
 
-        if processing_trigger and stdin_buf != b"":
+        if processing_trigger and stdin_buf != b"" and not stdin_blocked:
             try:
                 LeaprunGlobal.comm_session.send_msg(
                     PrivleapCommClientStdinMsg(stdin_buf)

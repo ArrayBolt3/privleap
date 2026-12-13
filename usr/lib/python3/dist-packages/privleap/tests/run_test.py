@@ -45,8 +45,10 @@ from privleap.privleap import (
     PrivleapCommServerResultExitcodeMsg,
     PrivleapCommServerResultStderrMsg,
     PrivleapCommServerResultStdoutMsg,
-    PrivleapCommServerTriggerMsg,
+    PrivleapCommServerStdinFreeMsg,
+    PrivleapCommServerStdinFullMsg,
     PrivleapCommServerTriggerErrorMsg,
+    PrivleapCommServerTriggerMsg,
     PrivleapCommServerUnauthorizedMsg,
     PrivleapControlClientCreateMsg,
     PrivleapControlClientDestroyMsg,
@@ -1538,14 +1540,33 @@ def leaprun_trigger_during_check_test(bogus: str) -> bool:
     return True
 
 
-def leaprun_result_stdout_before_trigger_test(bogus: str) -> bool:
+def leaprun_unexpected_msg_before_trigger_test(msg_type: str) -> bool:
     """
-    Tests how leaprun responds to receiving a 'RESULT_STDOUT' message before
-    receiving a 'TRIGGER' message.
+    Tests how leaprun responds to receiving a particular type of message
+    before receiving a 'TRIGGER' message.
     """
 
-    if bogus != "":
+    send_msg: PrivleapMsg
+    expect_stderr: bytes
+
+    if msg_type == "RESULT_STDOUT":
+        send_msg = PrivleapCommServerResultStdoutMsg(b"abc")
+        expect_stderr = PlTestData.privleapd_result_stdout_before_trigger
+    elif msg_type == "RESULT_STDERR":
+        send_msg = PrivleapCommServerResultStderrMsg(b"abc")
+        expect_stderr = PlTestData.privleapd_result_stderr_before_trigger
+    elif msg_type == "RESULT_EXITCODE":
+        send_msg = PrivleapCommServerResultExitcodeMsg(0)
+        expect_stderr = PlTestData.privleapd_result_exitcode_before_trigger
+    elif msg_type == "STDIN_FULL":
+        send_msg = PrivleapCommServerStdinFullMsg()
+        expect_stderr = PlTestData.privleapd_stdin_full_before_trigger
+    elif msg_type == "STDIN_FREE":
+        send_msg = PrivleapCommServerStdinFreeMsg()
+        expect_stderr = PlTestData.privleapd_stdin_free_before_trigger
+    else:
         return False
+
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
         "privleaptestone"
     )
@@ -1572,114 +1593,12 @@ def leaprun_result_stdout_before_trigger_test(bogus: str) -> bool:
                 return_msg.signal_name,
             )
             return False
-        comm_session.send_msg(PrivleapCommServerResultStdoutMsg(b"abc"))
+        comm_session.send_msg(send_msg)
         leaprun_helper_teardown_fake_server(
             comm_session, comm_socket, "privleaptestone"
         )
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_stdout_before_trigger
-        ):
-            logging.error(
-                "leaprun stderr stream contains unexpected data! '%s'",
-                leaprun_result[1],
-            )
-            return False
-    return True
-
-
-def leaprun_result_stderr_before_trigger_test(bogus: str) -> bool:
-    """
-    Tests how leaprun responds to receiving a 'RESULT_STDERR' message before
-    receiving a 'TRIGGER' message.
-    """
-
-    if bogus != "":
-        return False
-    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
-        "privleaptestone"
-    )
-    with subprocess.Popen(
-        use_setpriv_maybe(
-            [
-                "leaprun",
-                "--test",
-                "test-act-free",
-            ],
-            setpriv_user="privleaptestone",
-        ),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as leaprun_proc:
-        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
-        return_msg: PrivleapMsg = comm_session.get_msg()
-        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
-            logging.error("Did not get a 'SIGNAL' message from leaprun!")
-            return False
-        if not return_msg.signal_name == "test-act-free":
-            logging.error(
-                "Unexpected signal action '%s' from leaprun!",
-                return_msg.signal_name,
-            )
-            return False
-        comm_session.send_msg(PrivleapCommServerResultStderrMsg(b"abc"))
-        leaprun_helper_teardown_fake_server(
-            comm_session, comm_socket, "privleaptestone"
-        )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_stderr_before_trigger
-        ):
-            logging.error(
-                "leaprun stderr stream contains unexpected data! '%s'",
-                leaprun_result[1],
-            )
-            return False
-    return True
-
-
-def leaprun_result_exitcode_before_trigger_test(bogus: str) -> bool:
-    """
-    Tests how leaprun responds to receiving a 'RESULT_EXITCODE' message before
-    receiving a 'TRIGGER' message.
-    """
-
-    if bogus != "":
-        return False
-    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
-        "privleaptestone"
-    )
-    with subprocess.Popen(
-        use_setpriv_maybe(
-            [
-                "leaprun",
-                "--test",
-                "test-act-free",
-            ],
-            setpriv_user="privleaptestone",
-        ),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as leaprun_proc:
-        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
-        return_msg: PrivleapMsg = comm_session.get_msg()
-        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
-            logging.error("Did not get a 'SIGNAL' message from leaprun!")
-            return False
-        if not return_msg.signal_name == "test-act-free":
-            logging.error(
-                "Unexpected signal action '%s' from leaprun!",
-                return_msg.signal_name,
-            )
-            return False
-        comm_session.send_msg(PrivleapCommServerResultExitcodeMsg(0))
-        leaprun_helper_teardown_fake_server(
-            comm_session, comm_socket, "privleaptestone"
-        )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_exitcode_before_trigger
-        ):
+        if leaprun_result[1] != expect_stderr:
             logging.error(
                 "leaprun stderr stream contains unexpected data! '%s'",
                 leaprun_result[1],
@@ -2890,21 +2809,33 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_stdout_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_STDOUT",
         "Leaprun result stdout before trigger test",
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_stderr_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_STDERR",
         "Leaprun result stderr before trigger test",
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_exitcode_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_EXITCODE",
         "Leaprun result exitcode before trigger test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_unexpected_msg_before_trigger_test,
+        "STDIN_FULL",
+        "Leaprun stdin full before trigger test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_unexpected_msg_before_trigger_test,
+        "STDIN_FREE",
+        "Leaprun stdin free before trigger test",
     )
     ## ---
     leaprun_assert_function(
@@ -3064,6 +2995,11 @@ def id_to_config_info(file_id: str) -> tuple[str, str]:
                 PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_two.conf"
             )
             target_contents = PlTestData.stream_stdin_bad_two_config_file
+        case "stream_stdin_bad_three_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_three.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_three_config_file
         case _:
             raise ValueError(f"Unrecognized file ID '{file_id}'")
 
@@ -3231,6 +3167,10 @@ def privleapd_bad_config_file_test(test_type: str) -> bool:
         case "stream_stdin_bad_two_config_file":
             expect_privleapd_stderr = (
                 PlTestData.stream_stdin_bad_two_config_file_lines
+            )
+        case "stream_stdin_bad_three_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_three_config_file_lines
             )
     start_privleapd_subprocess([], allow_error_output=True)
     if not compare_privleapd_stderr(expect_privleapd_stderr):
@@ -4131,16 +4071,21 @@ def privleapd_stdin_flood_test(by_uid: str) -> bool:
         )
     comm_session.send_msg(PrivleapCommClientStdinEndMsg())
     recv_block: bytes = b""
-    while len(recv_block) < len(rand_block):
+    stdin_full_hit: bool = False
+    stdin_free_hit: bool = False
+    while True:
         comm_session_msg = comm_session.get_msg()
-        if not isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
-            logging.error(
-                "Expected RESULT_STDOUT, got %s!", comm_session_msg.name
-            )
-            comm_session.close_session()
-            return False
-        recv_block += comm_session_msg.stdout_bytes
-    comm_session_msg = comm_session.get_msg()
+        if isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+            if len(recv_block) >= len(rand_block):
+                logging.error("Received too much stdout!")
+                return False
+            recv_block += comm_session_msg.stdout_bytes
+        elif isinstance(comm_session_msg, PrivleapCommServerStdinFullMsg):
+            stdin_full_hit = True
+        elif isinstance(comm_session_msg, PrivleapCommServerStdinFreeMsg):
+            stdin_free_hit = True
+        else:
+            break
     comm_session.close_session()
     if not isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
         logging.error(
@@ -4152,6 +4097,12 @@ def privleapd_stdin_flood_test(by_uid: str) -> bool:
         return False
     if not rand_block == recv_block:
         logging.error("Send and received blocks do not match!")
+        return False
+    if not stdin_full_hit:
+        logging.error("No STDIN_FULL message received!")
+        return False
+    if not stdin_free_hit:
+        logging.error("No STDIN_FREE message received!")
         return False
     if compare_privleapd_stderr(PlTestData.test_cat_root_slow_success_lines):
         return True
@@ -4329,16 +4280,18 @@ def privleapd_stdio_multi_flood_test(by_uid: str) -> bool:
         comm_session.close_session()
         return False
     recv_block: bytes = b""
+    stop_flood: bool = False
     assert comm_session.backend_socket is not None
     with open("/dev/urandom", "rb") as rand_file:
         while True:
-            try:
-                comm_session.send_msg(
-                    PrivleapCommClientStdinMsg(rand_file.read(1024))
-                )
-            except ConnectionAbortedError:
-                ## Connection probably closed, ignore.
-                pass
+            if not stop_flood:
+                try:
+                    comm_session.send_msg(
+                        PrivleapCommClientStdinMsg(rand_file.read(1024))
+                    )
+                except ConnectionAbortedError:
+                    ## Connection probably closed, ignore.
+                    pass
             if (
                 comm_session.backend_socket
                 in select.select([comm_session.backend_socket], [], [], 0)[0]
@@ -4356,9 +4309,14 @@ def privleapd_stdio_multi_flood_test(by_uid: str) -> bool:
                     comm_session_msg, PrivleapCommServerResultStdoutMsg
                 ):
                     recv_block += comm_session_msg.stdout_bytes
+                elif isinstance(
+                    comm_session_msg, PrivleapCommServerStdinFullMsg
+                ):
+                    stop_flood = True
                 else:
                     logging.error(
-                        "Expected RESULT_STDOUT or RESULT_EXITCODe, got %s!",
+                        "Expected RESULT_STDOUT, RESULT_EXITCODE, or "
+                        + "STDIN_FULL, got %s!",
                         comm_session_msg.name,
                     )
                     comm_session.close_session()
@@ -4366,6 +4324,9 @@ def privleapd_stdio_multi_flood_test(by_uid: str) -> bool:
     comm_session.close_session()
     if const_rand_block != recv_block:
         logging.error("Received bytes do not match known-good bytes!")
+        return False
+    if not stop_flood:
+        logging.error("STDIN_FULL never received!")
         return False
     if compare_privleapd_stderr(PlTestData.test_flood_success_lines):
         return True
@@ -5254,6 +5215,23 @@ def run_privleapd_tests() -> None:
         try_remove_config_file,
         "stream_stdin_bad_two_config_file",
         "Remove config file with second bad StreamStdin variant",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_three_config_file",
+        "Write config file with third bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_three_config_file",
+        "Test privleapd behavior with third bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_three_config_file",
+        "Remove config file with third bad StreamStdin variant",
     )
     ## ---
     start_privleapd_subprocess([])

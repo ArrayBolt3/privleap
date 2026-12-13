@@ -19,6 +19,7 @@ ExecStart=/usr/bin/privleapd
 ExecReload=/usr/bin/leapctl --reload
 WatchdogSec=10s
 Restart=always
+OOMScoreAdjust=-1000
 
 ## No W^X hardening by design. privleapd must execute arbitrary applications
 ## with elevated permissions, even if those applications require W+X.

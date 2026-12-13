@@ -814,6 +814,13 @@ Command=echo 'test-bad-stream-stdin-two'
 AuthorizedUsers=privleaptestone
 StreamStdin=Flse
 """
+    stream_stdin_bad_three_config_file: str = """\
+[action:test-bad-stream-stdin-three]
+Command=echo 'test-bad-stream-stdin-three'
+AuthorizedUsers=privleaptestone
+StreamStdin=True
+StreamStdin=False
+"""
     privleaptestone_create_error: bytes = (
         b"ERROR: privleapd encountered an error while creating a comm "
         b"socket for account 'privleaptestone'!\n"
@@ -1003,6 +1010,14 @@ StreamStdin=Flse
     )
     privleapd_result_exitcode_before_trigger = (
         b"ERROR: privleapd returned a 'RESULT_EXITCODE' message before a "
+        + b"'TRIGGER' message!\n"
+    )
+    privleapd_stdin_full_before_trigger = (
+        b"ERROR: privleapd returned an 'STDIN_FULL' message before a "
+        + b"'TRIGGER' message!\n"
+    )
+    privleapd_stdin_free_before_trigger = (
+        b"ERROR: privleapd returned an 'STDIN_FREE' message before a "
         + b"'TRIGGER' message!\n"
     )
     test_act_free_authorized: bytes = (
@@ -1577,6 +1592,13 @@ StreamStdin=Flse
         + "'/usr/lib/privleap/conf.d/stream_stdin_bad_two.conf:4:error:"
         + "'StreamStdin' value 'flse' in action 'test-bad-stream-stdin-two' "
         + "is neither 'true' nor 'false''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
+    stream_stdin_bad_three_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_three.conf:5:error:"
+        + "Multiple 'StreamStdin' keys in action "
+        + "'test-bad-stream-stdin-three''\n",
         "main: CRITICAL: Failed initial config load!\n",
     ]
     missing_auth_config_file_lines: list[str] = [
