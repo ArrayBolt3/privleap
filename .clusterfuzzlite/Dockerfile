@@ -18,7 +18,7 @@
 ## pin to an ubuntu-24-04 tag without also forking CFLite's run image (see
 ## google/clusterfuzzlite#145 / #146). Refresh via a single digest swap when
 ## OSS-Fuzz republishes :latest at a new ABI.
-FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:9dd557a4ba0e0cdfbeabc0bb115c98896f2dab68c3e8f301abf169469b8b5ef5
+FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:082662bb4b0e1e1335bf1856ee2cfeee2198b1bf6f9314b534495f535f354726
 
 ## The base ships Python 3.11, which cannot PARSE privleap's PEP 701
 ## nested-quote f-strings (3.12+) -- so its analysis silently drops
